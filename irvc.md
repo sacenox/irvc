@@ -11,6 +11,7 @@ Small, private chat + voice for 4–6 people on one VPS. No data gathering, full
 **In:**
 - Server-side accounts, invite-only.
 - Text channels and 1-on-1 DMs with persisted history (IRC-like), GFM markdown, multiline compose, mentions, message editing and deletion.
+- Message history paged on demand, and pinned messages per channel in a sidebar.
 - Text and voice channels created and deleted from the sidebar; the seeded channels are permanent.
 - Image and video attachments, stored on disk.
 - Voice channels, ephemeral (not recorded), with mute, deafen, per-peer volume, mic processing, a level-based noise gate, and a join/leave tone.
@@ -76,6 +77,7 @@ read_state (user_id, channel_id, last_read_message_id, updated_at)
 
 - **Channels:** seeded (`#general` text, `general` voice, both permanent) plus on-demand 1-on-1 DMs opened by clicking a user. Text and voice channels can be created and deleted from the sidebar; permanent channels cannot be deleted, and a voice channel cannot be deleted while someone is in it. Ordered by `position`.
 - **Text:** GFM markdown; single newlines are hard breaks. Messages persist; live append over WS. Rendered as timestamp, author, content.
+- **History:** a channel opens on its newest 100 messages. Scrolling to the top loads the page above; a loaded page keeps the reader looking at the same messages.
 - **Mentions:** `@username` highlights the message for that user; typing `@` opens an autocomplete.
 - **Unread:** `read_state` stores each user's last-read message per channel; `/channels` returns the count of newer messages by others. Opening a channel marks it read, so the count survives reload and is shared across devices.
 - **Commands:** `/me <action>` renders an emote as `* user action`; `/collapse` hides media in the current channel; `/gif [query]` opens a picker with the top Giphy results (trending when no query) to insert one. The gif picker is disabled without `IRVC_GIPHY_API_KEY`.
@@ -96,10 +98,13 @@ read_state (user_id, channel_id, last_read_message_id, updated_at)
   reference the roles. The shared vocabulary on top (`src/ui`) is buttons, inputs, fields,
   toggles, menus and lists — feature code composes those instead of inventing new Tailwind
   recipes, so the UI stays consistent by construction.
-- **Theming.** `80s-nicotine` (sepia, default) and `tuxedo` (grayscale) are presets of those
-  colors, not fixed themes: any color can be overridden per light/dark mode from the
-  settings pane and is stored with the rest of the preferences. Mode, preset and overrides
-  are applied before first paint.
+- **Theming.** One path from a theme to the colors: a fruit definition (background,
+  foreground and 16 ANSI colors, the same shape as the terminal schemes in `fruit/`) is
+  expanded into the palette tokens. The built-ins, `80s-nicotine` (sepia, default) and
+  `tuxedo` (grayscale), are fruit definitions too (`src/lib/fruit.ts`), one per mode, so
+  they are not special: any color can be overridden per light/dark mode from the settings
+  pane and is stored with the rest of the preferences. Mode, palette and overrides are
+  applied before first paint.
 - **No hover-only interactions.** Anything interactive is visible and reachable by tap and
   keyboard: per-message actions open from an always-present `⋯`, channel actions from a
   `⋯` menu, and the selected message's actions appear in a contextual bar above the
