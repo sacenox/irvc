@@ -12,8 +12,9 @@ export interface UserSummary {
 
 export interface Channel {
   id: number;
-  type: "text" | "voice" | "dm";
+  type: "text" | "voice" | "dm" | "group";
   name: string;
+  members?: number[];
   position: number;
   permanent: boolean;
   unread?: number;

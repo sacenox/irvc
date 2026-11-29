@@ -11,6 +11,7 @@ Small, private chat + voice for 4–6 people on one VPS. No data gathering, full
 **In:**
 - Server-side accounts, invite-only.
 - Text channels and 1-on-1 DMs with persisted history (IRC-like), GFM markdown, multiline compose, mentions, message editing and deletion.
+- Group chats, private to their members: any user starts one with two or more others, any member adds a user or leaves.
 - Message history paged on demand, and pinned messages per channel in a sidebar.
 - Text and voice channels created and deleted from the sidebar; the seeded channels are permanent.
 - Image and video attachments, stored on disk.
@@ -24,7 +25,8 @@ Small, private chat + voice for 4–6 people on one VPS. No data gathering, full
 **Out (now):**
 - Large scale, multi-node, clustering.
 - Recording, and video outside DM calls.
-- Group calls; only 1-on-1 calls exist.
+- Group calls; only 1-on-1 calls exist. No calls in a group chat.
+- Naming a group chat, removing another member, owners or admins of a chat.
 - Message search.
 - Email, OAuth, passkeys.
 - Backups.
@@ -62,7 +64,8 @@ WAL mode, `busy_timeout`. One file, the only state; uploaded media lives in the 
 users    (id, username, pass_hash, created_at)
 invites  (token, created_by, expires_at, used_by, used_at)
 sessions (id, user_id, expires_at)
-channels (id, type, name, position, permanent, created_at)   -- type: text | voice | dm
+channels (id, type, name, position, permanent, created_at)   -- type: text | voice | dm | group
+members  (channel_id, user_id)
 messages (id, channel_id, user_id, body, created_at, edited_at)
 reactions (message_id, user_id, reaction)
 read_state (user_id, channel_id, last_read_message_id, updated_at)
@@ -76,6 +79,7 @@ read_state (user_id, channel_id, last_read_message_id, updated_at)
 ## Behavior
 
 - **Channels:** seeded (`#general` text, `general` voice, both permanent) plus on-demand 1-on-1 DMs opened by clicking a user. Text and voice channels can be created and deleted from the sidebar; permanent channels cannot be deleted, and a voice channel cannot be deleted while someone is in it. When `IRVC_TRUSTED_USERS` is set, only the users it lists can create or delete a channel; everyone else gets 403 and sees no control for either. Ordered by `position`.
+- **Group chats:** any user starts one by picking two or more other users; the trusted-users list does not apply. It has no name of its own: each member sees it by the other members' usernames, and two chats may have the same members. Messages, edits, deletes, reactions, pins, previews, typing, unread counts and the events about the chat reach its members and nobody else. Any member can add a user, who sees the whole history, already read. A member can leave, which drops their read state; nobody can remove another member. When the last member leaves, the chat and its messages are deleted. A group chat cannot be deleted like a channel, and has no calls: a voice token and a ring are refused. New chats, new members and leaves reach members live, and the shown name changes with the members.
 - **Text:** GFM markdown; single newlines are hard breaks. Messages persist; live append over WS. Rendered as timestamp, author, content.
 - **History:** a channel opens on its newest 100 messages. Scrolling to the top loads the page above; a loaded page keeps the reader looking at the same messages.
 - **Mentions:** `@username` highlights the message for that user; typing `@` opens an autocomplete.
@@ -110,8 +114,9 @@ read_state (user_id, channel_id, last_read_message_id, updated_at)
   `⋯` menu, and the selected message's actions appear in a contextual bar above the
   composer. Hover only ever adds a colour change.
 - Layout:
-  - Left sidebar: text channels, voice channels (with occupants), DMs, then users
-    (online/offline). Fixed on desktop, a drawer with a scrim on mobile.
+  - Left sidebar: text channels, voice channels (with occupants), DMs and group chats
+    together (a control there starts a group chat; each one has a menu with its members,
+    add and leave), then users (online/offline). Fixed on desktop, a drawer with a scrim on mobile.
   - Focus pane: chat for the selected text channel or DM, a DM call, the settings pane, or a screen share.
   - Header: sidebar toggle (mobile), current channel, channel actions.
   - Voice bar: whenever you are in a call — docked in the sidebar on desktop, at the bottom

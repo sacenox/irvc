@@ -11,10 +11,11 @@ import {
   Settings as SettingsIcon,
   Trash2,
   UserPlus,
+  Users,
   Volume2,
 } from "lucide-react";
 import { cn } from "cn";
-import { IconButton, Menu, MenuItem, Dot, VoiceMarks } from "@/ui";
+import { Button, IconButton, Menu, MenuItem, MenuLabel, Dot, VoiceMarks } from "@/ui";
 import { api } from "../lib/api";
 import { byName } from "../lib/channels";
 import type { Channel, UserSummary, VoiceOccupant } from "../lib/types";
@@ -39,6 +40,9 @@ interface Props {
   onSelect: (c: Channel) => void;
   onSelectUser: (u: UserSummary) => void;
   onCloseDM: (c: Channel) => void;
+  onCreateGroup: (userIds: number[]) => void;
+  onAddMember: (c: Channel, u: UserSummary) => void;
+  onLeaveGroup: (c: Channel) => void;
   onCreateChannel: (type: "text" | "voice", name: string) => Promise<void>;
   onDeleteChannel: (c: Channel) => void;
   onOpenSettings: () => void;
@@ -62,6 +66,9 @@ export default function Sidebar({
   onSelect,
   onSelectUser,
   onCloseDM,
+  onCreateGroup,
+  onAddMember,
+  onLeaveGroup,
   onCreateChannel,
   onDeleteChannel,
   onOpenSettings,
@@ -72,7 +79,8 @@ export default function Sidebar({
 
   const texts = channels.filter((c) => c.type === "text").sort(byName);
   const voices = channels.filter((c) => c.type === "voice").sort(byName);
-  const dms = channels.filter((c) => c.type === "dm").sort(byName);
+  const dms = channels.filter((c) => c.type === "dm" || c.type === "group").sort(byName);
+  const others = users.filter((u) => u.username !== username);
 
   return (
     <aside className="flex h-full w-64 shrink-0 flex-col border-r border-line bg-surface">
@@ -138,23 +146,30 @@ export default function Sidebar({
           )}
         </Group>
 
-        {dms.length > 0 && (
-          <Group label="Direct messages">
-            {dms.map((c) => (
-              <ChannelRow
-                key={c.id}
-                icon={<AtSign size={14} />}
-                name={c.name}
-                badge={unread[c.id]}
-                active={selected?.id === c.id}
-                onSelect={() => onSelect(c)}
-                actions={(close) => (
+        <Group label="Direct messages" action={<NewGroup users={others} onCreate={onCreateGroup} />}>
+          {dms.map((c) => (
+            <ChannelRow
+              key={c.id}
+              icon={c.type === "group" ? <Users size={14} /> : <AtSign size={14} />}
+              name={c.name}
+              badge={unread[c.id]}
+              active={selected?.id === c.id}
+              onSelect={() => onSelect(c)}
+              actions={(close) =>
+                c.type === "group" ? (
+                  <GroupActions
+                    channel={c}
+                    users={users}
+                    onAdd={(u) => (close(), onAddMember(c, u))}
+                    onLeave={() => (close(), onLeaveGroup(c))}
+                  />
+                ) : (
                   <MenuItem onClick={() => (close(), onCloseDM(c))}>close</MenuItem>
-                )}
-              />
-            ))}
-          </Group>
-        )}
+                )
+              }
+            />
+          ))}
+        </Group>
 
         <Group label="People" toggle={{ open: showUsers, set: () => setShowUsers((v) => !v) }}>
           {showUsers && <UserList users={users} online={online} onSelectUser={onSelectUser} />}
@@ -194,11 +209,13 @@ export default function Sidebar({
 function Group({
   label,
   onAdd,
+  action,
   toggle,
   children,
 }: {
   label: string;
   onAdd?: () => void;
+  action?: ReactNode;
   toggle?: { open: boolean; set: () => void };
   children: ReactNode;
 }) {
@@ -222,6 +239,7 @@ function Group({
             <Plus />
           </IconButton>
         )}
+        {action}
       </div>
       {children}
     </div>
@@ -406,6 +424,87 @@ function NewChannel({
         className="input input-md"
       />
     </form>
+  );
+}
+
+function NewGroup({
+  users,
+  onCreate,
+}: {
+  users: UserSummary[];
+  onCreate: (userIds: number[]) => void;
+}) {
+  const [picked, setPicked] = useState<number[]>([]);
+  return (
+    <Menu
+      trigger={
+        <IconButton label="new group chat" size="sm" onClick={() => setPicked([])}>
+          <Plus />
+        </IconButton>
+      }
+    >
+      {(close) => (
+        <>
+          <MenuLabel>new group chat</MenuLabel>
+          {users.map((u) => (
+            <MenuItem
+              key={u.id}
+              onClick={() =>
+                setPicked((ids) => (ids.includes(u.id) ? ids.filter((id) => id !== u.id) : [...ids, u.id]))
+              }
+            >
+              <Check size={14} className={cn(!picked.includes(u.id) && "invisible")} />
+              {u.username}
+            </MenuItem>
+          ))}
+          <div className="divider" />
+          <Button
+            variant="primary"
+            size="sm"
+            className="w-full"
+            disabled={picked.length < 2}
+            onClick={() => (close(), onCreate(picked))}
+          >
+            {picked.length < 2 ? "pick two or more" : "start chat"}
+          </Button>
+        </>
+      )}
+    </Menu>
+  );
+}
+
+function GroupActions({
+  channel,
+  users,
+  onAdd,
+  onLeave,
+}: {
+  channel: Channel;
+  users: UserSummary[];
+  onAdd: (u: UserSummary) => void;
+  onLeave: () => void;
+}) {
+  const isMember = (u: UserSummary) => channel.members?.includes(u.id);
+  const candidates = users.filter((u) => !isMember(u));
+  return (
+    <>
+      <MenuLabel>members</MenuLabel>
+      {users.filter(isMember).map((u) => (
+        <div key={u.id} className="px-2.5 py-1 text-sm text-muted">
+          {u.username}
+        </div>
+      ))}
+      {candidates.length > 0 && <MenuLabel>add</MenuLabel>}
+      {candidates.map((u) => (
+        <MenuItem key={u.id} onClick={() => onAdd(u)}>
+          <UserPlus size={14} /> {u.username}
+        </MenuItem>
+      ))}
+      <div className="divider" />
+      <MenuItem danger onClick={onLeave}>
+        <LogOut size={14} /> leave chat
+      </MenuItem>
+    </>
   );
 }
 

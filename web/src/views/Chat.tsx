@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AtSign, Hash, Menu, MoreHorizontal, PhoneOff, Pin, ScreenShare, Settings as SettingsIcon, Trash2, Video, X } from "lucide-react";
+import { AtSign, Hash, Menu, Users, MoreHorizontal, PhoneOff, Pin, ScreenShare, Settings as SettingsIcon, Trash2, Video, X } from "lucide-react";
 import { cn } from "cn";
 import { Button, Centered, IconButton, Menu as MenuPrimitive, MenuItem } from "@/ui";
 import { api } from "../lib/api";
-import { firstChannel } from "../lib/channels";
+import { firstChannel, isChat } from "../lib/channels";
 import { usePresence } from "../lib/presence";
 import { useSettings } from "../lib/settings";
 import { useTheme } from "../lib/theme";
@@ -22,6 +22,9 @@ import SettingsView from "./Settings";
 
 const voiceMessage = (state: VoiceState) => JSON.stringify({ type: "voice", ...state });
 const hiddenDmsKey = "irvc.hiddenDms";
+
+const upsert = (cs: Channel[], c: Channel) =>
+  cs.some((x) => x.id === c.id) ? cs.map((x) => (x.id === c.id ? c : x)) : [...cs, c];
 
 function loadHiddenDms(): number[] {
   try {
@@ -153,9 +156,13 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
         if (ev.roster) setUsers(ev.roster);
         setVoiceRooms(ev.voice ?? {});
       } else if (ev.type === "channel" && ev.channel) {
-        setChannels((cs) => (cs.some((c) => c.id === ev.channel!.id) ? cs : [...cs, ev.channel!]));
+        setChannels((cs) => upsert(cs, ev.channel!));
       } else if (ev.type === "channel_delete" && ev.channelId) {
         setChannels((cs) => cs.filter((c) => c.id !== ev.channelId));
+        setUnread((u) => {
+          const { [ev.channelId!]: _, ...rest } = u;
+          return rest;
+        });
       } else if (ev.type === "ring" && ev.channelId) {
         // Answering sends its own ring; ignore it when already in that call.
         if (voice.channel?.id === ev.channelId) return;
@@ -331,7 +338,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
   }, [selected]);
 
   useEffect(() => {
-    if (selected?.type !== "text" && selected?.type !== "dm") return;
+    if (!isChat(selected)) return;
     try {
       localStorage.setItem(lastChannelKey(user.id), String(selected.id));
     } catch {
@@ -355,8 +362,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
         const last = loadLastChannel(user.id);
         const restored = cs.find(
           (c) =>
-            c.id === last &&
-            (c.type === "text" || (c.type === "dm" && !loadHiddenDms().includes(c.id))),
+            c.id === last && isChat(c) && !(c.type === "dm" && loadHiddenDms().includes(c.id)),
         );
         setSelected((s) => s ?? restored ?? firstChannel(cs));
       })
@@ -367,7 +373,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
   }, []);
 
   useEffect(() => {
-    if (selected?.type !== "text" && selected?.type !== "dm") {
+    if (!isChat(selected)) {
       setMessages([]);
       setHasMore(false);
       return;
@@ -396,7 +402,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
   useEffect(() => {
     setPins([]);
     setShowPins(false);
-    if (selected?.type !== "text" && selected?.type !== "dm") return;
+    if (!isChat(selected)) return;
     const id = selected.id;
     api<Message[]>(`/channels/${id}/pins`)
       .then((p) => {
@@ -431,7 +437,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
   // Opening a channel clears its badge and tells the server, so the count stays
   // right on the next cold start and on the user's other devices.
   useEffect(() => {
-    if (selected && (selected.type === "text" || selected.type === "dm")) markRead(selected.id);
+    if (isChat(selected)) markRead(selected.id);
   }, [selected, markRead]);
 
   // Opening a share also leaves the settings pane, so the stream is visible
@@ -460,11 +466,31 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
   async function selectUser(u: UserSummary) {
     try {
       const dm = await api<Channel>(`/dms/${u.id}`, { method: "POST" });
-      setChannels((cs) => (cs.some((c) => c.id === dm.id) ? cs : [...cs, dm]));
+      setChannels((cs) => upsert(cs, dm));
       open(dm);
     } catch {
       // a DM that will not open is not worth an error state
     }
+  }
+
+  async function createGroup(userIds: number[]) {
+    try {
+      const group = await api<Channel>("/groups", { method: "POST", body: JSON.stringify({ userIds }) });
+      setChannels((cs) => upsert(cs, group));
+      open(group);
+    } catch (e) {
+      toast((e as Error).message);
+    }
+  }
+
+  function addMember(c: Channel, u: UserSummary) {
+    api(`/channels/${c.id}/members`, { method: "POST", body: JSON.stringify({ userId: u.id }) }).catch(
+      (e: Error) => toast(e.message),
+    );
+  }
+
+  function leaveGroup(c: Channel) {
+    api(`/channels/${c.id}/members`, { method: "DELETE" }).catch((e: Error) => toast(e.message));
   }
 
   async function createChannel(type: "text" | "voice", name: string) {
@@ -473,7 +499,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
         method: "POST",
         body: JSON.stringify({ type, name }),
       });
-      setChannels((cs) => (cs.some((c) => c.id === channel.id) ? cs : [...cs, channel]));
+      setChannels((cs) => upsert(cs, channel));
     } catch {
       // A rejected name keeps the sidebar form open; nothing else to do.
     }
@@ -586,7 +612,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
     onLogout();
   }
 
-  const chat = selected?.type === "text" || selected?.type === "dm";
+  const shown = channels.find((c) => c.id === selected?.id) ?? selected;
   const showingShare = view === "channel" && share !== null;
   const inCall = selected?.type === "dm" && voice.channel?.id === selected.id;
 
@@ -628,6 +654,9 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
             setHiddenDms((ids) => (ids.includes(dm.id) ? ids : [...ids, dm.id]));
             if (selected?.id === dm.id) setSelected(firstChannel(channels));
           }}
+          onCreateGroup={createGroup}
+          onAddMember={addMember}
+          onLeaveGroup={leaveGroup}
           onCreateChannel={createChannel}
           onDeleteChannel={deleteChannel}
           onOpenSettings={() => {
@@ -669,13 +698,15 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
             </>
           ) : (
             <>
-              {selected &&
-                (selected.type === "dm" ? (
+              {shown &&
+                (shown.type === "dm" ? (
                   <AtSign size={16} className="text-faint" />
+                ) : shown.type === "group" ? (
+                  <Users size={16} className="text-faint" />
                 ) : (
                   <Hash size={16} className="text-faint" />
                 ))}
-              <span className="truncate text-sm font-medium">{selected?.name}</span>
+              <span className="truncate text-sm font-medium">{shown?.name}</span>
               <div className="ml-auto flex items-center gap-1">
                 {pins.length > 0 && (
                   <IconButton
@@ -724,7 +755,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
           </div>
          ) : showingShare && share ? (
           <ScreenShareView track={share.track} />
-        ) : chat && selected ? (
+        ) : isChat(selected) && shown ? (
           <div className="relative flex min-h-0 flex-1">
             <div className="flex min-w-0 flex-1 flex-col">
               {inCall && <CallView voice={voice} className="flex-[3]" />}
@@ -768,7 +799,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
                   />
                 )}
                 <Composer
-                  channel={selected}
+                  channel={shown}
                   users={users}
                   onEditLast={startEditLast}
                   onTyping={sendTyping}

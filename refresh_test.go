@@ -27,7 +27,7 @@ func TestRefreshPreviewBroadcasts(t *testing.T) {
 	db.QueryRow(`SELECT id FROM channels WHERE type = 'text' LIMIT 1`).Scan(&ch)
 	res, _ := db.Exec(`INSERT INTO messages (channel_id, user_id, body, created_at) VALUES (?, 1, ?, 0)`, ch, "see "+page.URL)
 	id, _ := res.LastInsertId()
-	viewer := testClient(s.hub, 9, "viewer")
+	viewer := testClient(s.hub, 1, "a")
 
 	s.refreshPreview(id)
 

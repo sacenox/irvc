@@ -246,7 +246,7 @@ export default function Composer({
         <textarea
           ref={textarea}
           rows={1}
-          placeholder={`message ${channel.type === "dm" ? "@" : "#"}${channel.name}`}
+          placeholder={`message ${{ text: "#", voice: "", dm: "@", group: "" }[channel.type]}${channel.name}`}
           value={body}
           onChange={(e) => {
             setBody(e.target.value);

@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -128,30 +129,15 @@ func (h *hub) setVoice(c *client, channelID int64, muted, deafened bool) {
 // connection, so a client cannot flood a channel with them.
 const typingEvery = 2 * time.Second
 
-// typing tells everyone who can see channelID that c's user is typing in it.
-// It is ephemeral: nothing is stored, and it is relayed only to people who are
-// allowed in the channel (everyone for text, the two participants for a DM).
 func (h *hub) typing(c *client, channelID int64) {
 	if time.Since(c.typedAt) < typingEvery {
 		return
 	}
-	var chType, chName string
-	if h.db.QueryRow(`SELECT type, name FROM channels WHERE id = ?`, channelID).Scan(&chType, &chName) != nil {
+	chType, users, err := channelUsers(h.db, channelID)
+	if err != nil || chType == "voice" || !slices.Contains(users, c.userID) {
 		return
 	}
-	ev := event{Type: "typing", ChannelID: channelID, Username: c.username}
-	switch chType {
-	case "text":
-		h.broadcast(ev)
-	case "dm":
-		if u1, u2, ok := parseDM(chName); ok && (u1 == c.userID || u2 == c.userID) {
-			h.sendTo(ev, u1, u2)
-		} else {
-			return
-		}
-	default:
-		return
-	}
+	h.sendTo(event{Type: "typing", ChannelID: channelID, Username: c.username}, users...)
 	c.typedAt = time.Now()
 }
 
