@@ -154,4 +154,4 @@ Flags exist for the address, DB, media dir, upload size and LiveKit URL; secrets
 
 ## Deployment
 
-Bare Linux, no Docker. README lists system-level deps. Services start on boot and restart on crash (systemd). See `DEPLOY.md` for the runbook.
+Bare Linux, no Docker. Services start on boot and restart on crash (systemd). See `README.md` for the steps.
