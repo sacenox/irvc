@@ -141,6 +141,12 @@ func (h *hub) typing(c *client, channelID int64) {
 	c.typedAt = time.Now()
 }
 
+func (h *hub) online(userID int64) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.clients[userID]) > 0
+}
+
 func (h *hub) users() []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()

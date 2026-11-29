@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import {
   AtSign,
+  Bell,
   Check,
   ChevronDown,
   ChevronRight,
@@ -18,7 +19,8 @@ import { cn } from "cn";
 import { Button, IconButton, Menu, MenuItem, MenuLabel, Dot, VoiceMarks } from "@/ui";
 import { api } from "../lib/api";
 import { byName } from "../lib/channels";
-import type { Channel, UserSummary, VoiceOccupant } from "../lib/types";
+import { groupMentions } from "../lib/mentions";
+import type { Channel, GroupMention, UserSummary, VoiceOccupant } from "../lib/types";
 import type { Voice } from "../lib/voice";
 import VoiceBar from "./VoiceBar";
 import { userColor } from "../lib/scheme";
@@ -27,6 +29,11 @@ interface Props {
   channels: Channel[];
   unread: Record<number, number>;
   selected: Channel | null;
+  mentions: number;
+  mentionsOpen: boolean;
+  mutedMentions: Record<GroupMention, number[]>;
+  onOpenMentions: () => void;
+  onToggleMute: (c: Channel, kind: GroupMention) => void;
   users: UserSummary[];
   online: Set<string>;
   username: string;
@@ -53,6 +60,11 @@ export default function Sidebar({
   channels,
   unread,
   selected,
+  mentions,
+  mentionsOpen,
+  mutedMentions,
+  onOpenMentions,
+  onToggleMute,
   users,
   online,
   username,
@@ -89,6 +101,14 @@ export default function Sidebar({
       </div>
 
       <nav className="flex-1 space-y-5 overflow-y-auto px-2 pb-2">
+        <ChannelRow
+          icon={<Bell size={14} />}
+          name="mentions"
+          badge={mentions}
+          active={mentionsOpen}
+          onSelect={onOpenMentions}
+        />
+
         <Group label="Text" onAdd={trusted ? () => setCreating("text") : undefined}>
           {texts.map((c) => (
             <ChannelRow
@@ -98,15 +118,19 @@ export default function Sidebar({
               badge={unread[c.id]}
               active={selected?.id === c.id}
               onSelect={() => onSelect(c)}
-              actions={
-                c.permanent || !trusted
-                  ? undefined
-                  : (close) => (
+              actions={(close) => (
+                <>
+                  <MuteItems channel={c} muted={mutedMentions} onToggle={onToggleMute} />
+                  {!c.permanent && trusted && (
+                    <>
+                      <div className="divider" />
                       <MenuItem onClick={() => (close(), onDeleteChannel(c))} danger>
                         <Trash2 size={14} /> delete channel
                       </MenuItem>
-                    )
-              }
+                    </>
+                  )}
+                </>
+              )}
             />
           ))}
           {creating === "text" && (
@@ -157,12 +181,16 @@ export default function Sidebar({
               onSelect={() => onSelect(c)}
               actions={(close) =>
                 c.type === "group" ? (
-                  <GroupActions
-                    channel={c}
-                    users={users}
-                    onAdd={(u) => (close(), onAddMember(c, u))}
-                    onLeave={() => (close(), onLeaveGroup(c))}
-                  />
+                  <>
+                    <MuteItems channel={c} muted={mutedMentions} onToggle={onToggleMute} />
+                    <div className="divider" />
+                    <GroupActions
+                      channel={c}
+                      users={users}
+                      onAdd={(u) => (close(), onAddMember(c, u))}
+                      onLeave={() => (close(), onLeaveGroup(c))}
+                    />
+                  </>
                 ) : (
                   <MenuItem onClick={() => (close(), onCloseDM(c))}>close</MenuItem>
                 )
@@ -506,6 +534,23 @@ function GroupActions({
       </MenuItem>
     </>
   );
+}
+
+function MuteItems({
+  channel,
+  muted,
+  onToggle,
+}: {
+  channel: Channel;
+  muted: Record<GroupMention, number[]>;
+  onToggle: (c: Channel, kind: GroupMention) => void;
+}) {
+  return groupMentions.map((kind) => (
+    <MenuItem key={kind} onClick={() => onToggle(channel, kind)}>
+      <Check size={14} className={cn(!muted[kind].includes(channel.id) && "invisible")} />
+      mute @{kind}
+    </MenuItem>
+  ));
 }
 
 function MoreButton() {

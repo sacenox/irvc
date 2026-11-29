@@ -143,6 +143,7 @@ func runServer(cfg *Config, db *sql.DB) {
 	authed.POST("/channels/:id/messages", s.handleSendMessage)
 	authed.POST("/channels/:id/read", s.handleMarkRead)
 	authed.GET("/channels/:id/pins", s.handlePins)
+	authed.GET("/mentions", s.handleMentions)
 	authed.POST("/messages/:id/pin", s.handlePinMessage)
 	authed.DELETE("/messages/:id/pin", s.handleUnpinMessage)
 	authed.PATCH("/messages/:id", s.handleEditMessage)

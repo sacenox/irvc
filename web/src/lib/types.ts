@@ -43,6 +43,23 @@ export interface Message {
   preview?: Preview;
 }
 
+export type GroupMention = "everyone" | "here";
+
+export type MentionKind = "direct" | GroupMention;
+
+export interface Mention {
+  message: Message;
+  channel: Channel;
+  kind: MentionKind;
+  unread: boolean;
+}
+
+export interface MentionPage {
+  mentions: Mention[];
+  hasMore: boolean;
+  unread: { channelId: number; kind: MentionKind; count: number }[];
+}
+
 export interface MessagePage {
   messages: Message[];
   hasMore: boolean;
@@ -73,7 +90,8 @@ export interface WSEvent {
     | "ring_end"
     | "pin"
     | "unpin"
-    | "typing";
+    | "typing"
+    | "mentions";
   message?: Message;
   users?: string[];
   roster?: UserSummary[];

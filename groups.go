@@ -136,6 +136,7 @@ func (s *Server) handleLeaveGroup(c *gin.Context) {
 	for _, query := range []string{
 		`DELETE FROM members WHERE channel_id = ?1 AND user_id = ?2`,
 		`DELETE FROM read_state WHERE channel_id = ?1 AND user_id = ?2`,
+		`DELETE FROM mentions WHERE user_id = ?2 AND message_id IN (SELECT id FROM messages WHERE channel_id = ?1)`,
 		`DELETE FROM messages WHERE channel_id = ?1 AND NOT EXISTS (SELECT 1 FROM members WHERE channel_id = ?1)`,
 		`DELETE FROM channels WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM members WHERE channel_id = ?1)`,
 	} {

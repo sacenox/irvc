@@ -2,7 +2,8 @@ import { Fragment, useEffect, useLayoutEffect, useRef } from "react";
 import { Heart, Laugh, MoreHorizontal, ThumbsDown, ThumbsUp } from "lucide-react";
 import { cn } from "cn";
 import { IconButton, TextArea } from "@/ui";
-import type { Message, Reaction } from "../lib/types";
+import { groupMentions } from "../lib/mentions";
+import type { GroupMention, Message, Reaction } from "../lib/types";
 import { Time, dayKey, formatDay } from "../lib/time";
 import LinkPreview from "./LinkPreview";
 import Markdown from "./Markdown";
@@ -23,11 +24,22 @@ export function isMentioned(body: string, username: string) {
   return new RegExp(`(^|[^\\w-])@${username}(?![\\w-])`, "i").test(body);
 }
 
+function mentions(m: Message, username: string, muted: GroupMention[]) {
+  if (m.body.startsWith("/me ")) return false;
+  const direct = !groupMentions.some((kind) => kind === username.toLowerCase());
+  if (direct && isMentioned(m.body, username)) return true;
+  return (
+    m.username !== username &&
+    groupMentions.some((kind) => !muted.includes(kind) && isMentioned(m.body, kind))
+  );
+}
+
 export default function MessageList({
   messages,
   hasMore,
   loadingOlder,
   username,
+  mutedMentions,
   collapsed,
   previewCollapsed,
   hidePreviews,
@@ -46,6 +58,7 @@ export default function MessageList({
   hasMore: boolean;
   loadingOlder: boolean;
   username: string;
+  mutedMentions: GroupMention[];
   collapsed: Set<number>;
   previewCollapsed: (id: number) => boolean;
   hidePreviews: boolean;
@@ -169,7 +182,7 @@ export default function MessageList({
                 action={action}
                 grouped={grouped}
                 username={username}
-                mentioned={!action && isMentioned(m.body, username)}
+                mentioned={mentions(m, username, mutedMentions)}
                 active={activeId === m.id}
                 editing={editing?.id === m.id}
                 editBody={editing?.body ?? ""}

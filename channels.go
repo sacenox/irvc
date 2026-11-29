@@ -633,6 +633,10 @@ func (s *Server) handleSendMessage(c *gin.Context) {
 	}
 	id, _ := res.LastInsertId()
 	msg := Message{ID: id, ChannelID: channelID, UserID: user.ID, Username: user.Username, Body: body, CreatedAt: now}
+	if err := s.recordMentions(msg); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+		return
+	}
 	s.notifyChannel(channelID, event{Type: "message", Message: &msg})
 	go s.refreshPreview(id)
 	c.JSON(http.StatusOK, msg)
@@ -670,6 +674,10 @@ func (s *Server) handleEditMessage(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "message not found"})
 			return
 		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+		return
+	}
+	if err := s.recordMentions(m); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
 	}
@@ -754,6 +762,11 @@ func (s *Server) handleDeleteMessage(c *gin.Context) {
 	if !s.checkOwnMessage(c, msgID, user.ID) {
 		return
 	}
+	mentioned, err := s.mentionedUsers(msgID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+		return
+	}
 	var m Message
 	err = s.db.QueryRow(
 		`DELETE FROM messages WHERE id = ? AND user_id = ? RETURNING id, channel_id`,
@@ -768,5 +781,6 @@ func (s *Server) handleDeleteMessage(c *gin.Context) {
 		return
 	}
 	s.notifyChannel(m.ChannelID, event{Type: "message_delete", Message: &m})
+	s.hub.sendTo(event{Type: "mentions"}, mentioned...)
 	c.Status(http.StatusNoContent)
 }
