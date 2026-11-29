@@ -75,7 +75,7 @@ read_state (user_id, channel_id, last_read_message_id, updated_at)
 
 ## Behavior
 
-- **Channels:** seeded (`#general` text, `general` voice, both permanent) plus on-demand 1-on-1 DMs opened by clicking a user. Text and voice channels can be created and deleted from the sidebar; permanent channels cannot be deleted, and a voice channel cannot be deleted while someone is in it. Ordered by `position`.
+- **Channels:** seeded (`#general` text, `general` voice, both permanent) plus on-demand 1-on-1 DMs opened by clicking a user. Text and voice channels can be created and deleted from the sidebar; permanent channels cannot be deleted, and a voice channel cannot be deleted while someone is in it. When `IRVC_TRUSTED_USERS` is set, only the users it lists can create or delete a channel; everyone else gets 403 and sees no control for either. Ordered by `position`.
 - **Text:** GFM markdown; single newlines are hard breaks. Messages persist; live append over WS. Rendered as timestamp, author, content.
 - **History:** a channel opens on its newest 100 messages. Scrolling to the top loads the page above; a loaded page keeps the reader looking at the same messages.
 - **Mentions:** `@username` highlights the message for that user; typing `@` opens an autocomplete.
@@ -134,6 +134,7 @@ IRVC_LIVEKIT_SECRET
 IRVC_MEDIA_DIR          uploaded media storage
 IRVC_MAX_UPLOAD         max upload bytes
 IRVC_GIPHY_API_KEY      Giphy API key; the gif picker is disabled without it
+IRVC_TRUSTED_USERS      comma-separated usernames; everyone is trusted when unset
 ```
 
 LiveKit key/secret must match the LiveKit server config and ours. Voice is disabled when the LiveKit vars are unset.

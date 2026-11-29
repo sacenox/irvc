@@ -117,6 +117,7 @@ func (s *Server) currentUser(c *gin.Context) (User, bool) {
 	if err != nil {
 		return User{}, false
 	}
+	u.Trusted = s.cfg.trusted(u.Username)
 	return u, true
 }
 
@@ -129,6 +130,12 @@ func (s *Server) requireAuth(c *gin.Context) {
 	c.Set("user", u)
 	s.db.Exec(`DELETE FROM sessions WHERE expires_at <= ?`, time.Now().Unix())
 	c.Next()
+}
+
+func (s *Server) requireTrusted(c *gin.Context) {
+	if !c.MustGet("user").(User).Trusted {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "only trusted users can create or delete channels"})
+	}
 }
 
 type loginRequest struct {
@@ -155,6 +162,7 @@ func (s *Server) handleLogin(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "session"})
 		return
 	}
+	u.Trusted = s.cfg.trusted(u.Username)
 	c.JSON(http.StatusOK, u)
 }
 
@@ -263,7 +271,7 @@ func (s *Server) handleClaim(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "session"})
 		return
 	}
-	c.JSON(http.StatusOK, User{ID: userID, Username: req.Username, CreatedAt: time.Now().Unix()})
+	c.JSON(http.StatusOK, User{ID: userID, Username: req.Username, CreatedAt: time.Now().Unix(), Trusted: s.cfg.trusted(req.Username)})
 }
 
 func (s *Server) handleInviteInfo(c *gin.Context) {

@@ -13,6 +13,7 @@ type User struct {
 	Username  string `json:"username"`
 	PassHash  string `json:"-"`
 	CreatedAt int64  `json:"createdAt"`
+	Trusted   bool   `json:"trusted"`
 }
 
 type Channel struct {

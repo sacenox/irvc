@@ -615,6 +615,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
           users={users}
           online={online}
           username={user.username}
+          trusted={user.trusted}
           voice={voice}
           voiceRooms={voiceRooms}
           deafened={settings.deafened}
@@ -696,7 +697,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
                     {inCall ? <PhoneOff /> : <Video />}
                   </IconButton>
                 )}
-                {selected?.type === "text" && !selected.permanent && (
+                {user.trusted && selected?.type === "text" && !selected.permanent && (
                   <MenuPrimitive
                     trigger={
                       <IconButton label="channel actions" size="sm">

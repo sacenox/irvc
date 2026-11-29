@@ -61,6 +61,7 @@ Secrets come from the shell env:
 | `IRVC_MEDIA_DIR` | `media` | uploaded media storage, the only other state |
 | `IRVC_MAX_UPLOAD` | `8388608` | max media upload bytes |
 | `IRVC_GIPHY_API_KEY` | — | Giphy API key; `/gif` and the gif picker are disabled without it |
+| `IRVC_TRUSTED_USERS` | — | comma-separated usernames, matched exactly; only these users create and delete channels. Everyone is trusted when unset |
 
 Voice is disabled if the LiveKit vars are unset.
 

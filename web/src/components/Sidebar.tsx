@@ -29,6 +29,7 @@ interface Props {
   users: UserSummary[];
   online: Set<string>;
   username: string;
+  trusted: boolean;
   voice: Voice;
   voiceRooms: Record<string, VoiceOccupant[]>;
   deafened: boolean;
@@ -51,6 +52,7 @@ export default function Sidebar({
   users,
   online,
   username,
+  trusted,
   voice,
   voiceRooms,
   deafened,
@@ -79,7 +81,7 @@ export default function Sidebar({
       </div>
 
       <nav className="flex-1 space-y-5 overflow-y-auto px-2 pb-2">
-        <Group label="Text" onAdd={() => setCreating("text")}>
+        <Group label="Text" onAdd={trusted ? () => setCreating("text") : undefined}>
           {texts.map((c) => (
             <ChannelRow
               key={c.id}
@@ -89,7 +91,7 @@ export default function Sidebar({
               active={selected?.id === c.id}
               onSelect={() => onSelect(c)}
               actions={
-                c.permanent
+                c.permanent || !trusted
                   ? undefined
                   : (close) => (
                       <MenuItem onClick={() => (close(), onDeleteChannel(c))} danger>
@@ -110,7 +112,7 @@ export default function Sidebar({
           )}
         </Group>
 
-        <Group label="Voice" onAdd={() => setCreating("voice")}>
+        <Group label="Voice" onAdd={trusted ? () => setCreating("voice") : undefined}>
           {voices.map((c) => (
             <VoiceRow
               key={c.id}
@@ -122,7 +124,7 @@ export default function Sidebar({
               onDeafen={onDeafen}
               openShare={openShare}
               onOpenShare={onOpenShare}
-              onDelete={() => onDeleteChannel(c)}
+              onDelete={trusted ? () => onDeleteChannel(c) : undefined}
             />
           ))}
           {creating === "voice" && (
@@ -289,7 +291,7 @@ function VoiceRow({
   onDeafen: (value: boolean) => void;
   openShare?: string | null;
   onOpenShare?: (id: string) => void;
-  onDelete: () => void;
+  onDelete?: () => void;
 }) {
   const active = voice.channel?.id === channel.id;
   // Once joined, the row becomes the call panel: same outline, roster and controls.
@@ -315,7 +317,7 @@ function VoiceRow({
         active={false}
         onSelect={() => voice.join(channel)}
         actions={
-          !channel.permanent && occupants.length === 0
+          onDelete && !channel.permanent && occupants.length === 0
             ? (close) => (
                 <MenuItem onClick={() => (close(), onDelete())} danger>
                   <Trash2 size={14} /> delete channel

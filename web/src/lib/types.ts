@@ -2,6 +2,7 @@ export interface User {
   id: number;
   username: string;
   createdAt: number;
+  trusted: boolean;
 }
 
 export interface UserSummary {
