@@ -10,9 +10,8 @@ This is ours.
 
 ## Docs
 
-- `README.md` — build, configuration, invites, run.
+- `README.md` — what it does, quick start, running it on a server, configuration.
 - `irvc.md` — design.
-- `DEPLOY.md` — runbook for the VPS deployment.
 - `deploy/dev/README.md` — local dev stack (Podman).
 
 ## Dev
@@ -20,7 +19,7 @@ This is ours.
 `deploy/dev/` runs the whole thing locally in containers: `podman-compose up
 -d --build`, then <http://localhost:8080>. The container serves the built
 frontend; run `npm run dev` in `web/` for HMR. Details in
-`deploy/dev/README.md`. The bare-metal path in `DEPLOY.md` is unaffected.
+`deploy/dev/README.md`.
 
 `podman-compose up -d --build` does not recreate the container when only the
 built image changes, so it can keep serving a stale frontend. After changing
