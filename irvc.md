@@ -11,7 +11,9 @@ Small, private chat + voice for 4–6 people on one VPS. No data gathering, full
 **In:**
 - Server-side accounts, invite-only.
 - Text channels and 1-on-1 DMs with persisted history (IRC-like), GFM markdown, multiline compose, mentions, message editing and deletion.
+- Group chats, private to their members: any user starts one with two or more others, any member adds a user or leaves.
 - Message history paged on demand, and pinned messages per channel in a sidebar.
+- A mentions view listing `@username`, `@everyone` and `@here` callouts, with `@everyone` and `@here` mutable per channel.
 - Text and voice channels created and deleted from the sidebar; the seeded channels are permanent.
 - Image and video attachments, stored on disk.
 - Voice channels, ephemeral (not recorded), with mute, deafen, per-peer volume, mic processing, a level-based noise gate, and a join/leave tone.
@@ -24,8 +26,11 @@ Small, private chat + voice for 4–6 people on one VPS. No data gathering, full
 **Out (now):**
 - Large scale, multi-node, clustering.
 - Recording, and video outside DM calls.
-- Group calls; only 1-on-1 calls exist.
+- Group calls; only 1-on-1 calls exist. No calls in a group chat.
+- Naming a group chat, removing another member, owners or admins of a chat.
 - Message search.
+- Desktop or push notifications, notification sounds, jumping from a mention to a message on a page that is not loaded.
+- Reserving the usernames `everyone` and `here`.
 - Email, OAuth, passkeys.
 - Backups.
 - Password reset via email (admin resets manually).
@@ -62,9 +67,11 @@ WAL mode, `busy_timeout`. One file, the only state; uploaded media lives in the 
 users    (id, username, pass_hash, created_at)
 invites  (token, created_by, expires_at, used_by, used_at)
 sessions (id, user_id, expires_at)
-channels (id, type, name, position, permanent, created_at)   -- type: text | voice | dm
+channels (id, type, name, position, permanent, created_at)   -- type: text | voice | dm | group
+members  (channel_id, user_id)
 messages (id, channel_id, user_id, body, created_at, edited_at)
 reactions (message_id, user_id, reaction)
+mentions (message_id, user_id, kind)                          -- kind: direct | everyone | here
 read_state (user_id, channel_id, last_read_message_id, updated_at)
 ```
 
@@ -75,10 +82,11 @@ read_state (user_id, channel_id, last_read_message_id, updated_at)
 
 ## Behavior
 
-- **Channels:** seeded (`#general` text, `general` voice, both permanent) plus on-demand 1-on-1 DMs opened by clicking a user. Text and voice channels can be created and deleted from the sidebar; permanent channels cannot be deleted, and a voice channel cannot be deleted while someone is in it. Ordered by `position`.
+- **Channels:** seeded (`#general` text, `general` voice, both permanent) plus on-demand 1-on-1 DMs opened by clicking a user. Text and voice channels can be created and deleted from the sidebar; permanent channels cannot be deleted, and a voice channel cannot be deleted while someone is in it. When `IRVC_TRUSTED_USERS` is set, only the users it lists can create or delete a channel; everyone else gets 403 and sees no control for either. Ordered by `position`.
+- **Group chats:** any user starts one by picking two or more other users; the trusted-users list does not apply. It has no name of its own: each member sees it by the other members' usernames, and two chats may have the same members. Messages, edits, deletes, reactions, pins, previews, typing, unread counts and the events about the chat reach its members and nobody else. Any member can add a user, who sees the whole history, already read. A member can leave, which drops their read state; nobody can remove another member. When the last member leaves, the chat and its messages are deleted. A group chat cannot be deleted like a channel, and has no calls: a voice token and a ring are refused. New chats, new members and leaves reach members live, and the shown name changes with the members.
 - **Text:** GFM markdown; single newlines are hard breaks. Messages persist; live append over WS. Rendered as timestamp, author, content.
 - **History:** a channel opens on its newest 100 messages. Scrolling to the top loads the page above; a loaded page keeps the reader looking at the same messages.
-- **Mentions:** `@username` highlights the message for that user; typing `@` opens an autocomplete.
+- **Mentions:** the server records mentions when a message is sent: `@username` for that user, `@everyone` for every user who can see the channel, `@here` for those of them online at that moment. A whole word, case-insensitive; `@everyone` and `@here` always mean the two group kinds, even if a user has that name. Any user can write them. One record per message and user, keeping the most specific kind: direct, then everyone, then here. The author is never mentioned by their own message, and a `/me` action records none. Editing a message works them out again with who is online then; deleting the message or its channel removes them. `/mentions` returns the caller's mentions, newest first, paged like history. A mention is unread while its message is newer than the user's `read_state` for that channel, and a user never gets one from a channel they can no longer see. The sidebar's mentions entry counts the unread ones and opens a view listing them with author, channel, time and body; clicking one opens its channel, and a new mention shows up live. While that view is open no channel counts as being read. A message with `@everyone` or `@here` is tinted like a direct mention for every reader but its author, going by the text. Each text channel and group chat has "mute @everyone" and "mute @here" toggles, device-local, which leave that kind out of the view, the badge and the tint; direct mentions cannot be muted. Typing `@` opens an autocomplete that also offers `everyone` and `here`.
 - **Unread:** `read_state` stores each user's last-read message per channel; `/channels` returns the count of newer messages by others. Opening a channel marks it read, so the count survives reload and is shared across devices.
 - **Commands:** `/me <action>` renders an emote as `* user action`; `/collapse` hides media in the current channel; `/gif [query]` opens a picker with the top Giphy results (trending when no query) to insert one. The gif picker is disabled without `IRVC_GIPHY_API_KEY`.
 - **Media:** pasted or attached, uploaded, rendered inline. Images open in a click-to-zoom dialog; video renders as a player capped to the image size, showing its first frame as a thumbnail. Collapsible per message or channel-wide. Gifs from Giphy can also be inserted with the gif picker.
@@ -110,9 +118,12 @@ read_state (user_id, channel_id, last_read_message_id, updated_at)
   `⋯` menu, and the selected message's actions appear in a contextual bar above the
   composer. Hover only ever adds a colour change.
 - Layout:
-  - Left sidebar: text channels, voice channels (with occupants), DMs, then users
-    (online/offline). Fixed on desktop, a drawer with a scrim on mobile.
-  - Focus pane: chat for the selected text channel or DM, a DM call, the settings pane, or a screen share.
+  - Left sidebar: the mentions entry (with its unread badge), text channels, voice channels
+    (with occupants), DMs and group chats together (a control there starts a group chat; each
+    one has a menu with its members, add and leave), then users (online/offline). Text channels
+    and group chats carry the two mute toggles in their menu. Fixed on desktop, a drawer with a
+    scrim on mobile.
+  - Focus pane: chat for the selected text channel or DM, a DM call, the mentions view, the settings pane, or a screen share.
   - Header: sidebar toggle (mobile), current channel, channel actions.
   - Voice bar: whenever you are in a call — docked in the sidebar on desktop, at the bottom
     of the screen on mobile — with mute, deafen, camera, screen share, leave, participants
@@ -134,6 +145,7 @@ IRVC_LIVEKIT_SECRET
 IRVC_MEDIA_DIR          uploaded media storage
 IRVC_MAX_UPLOAD         max upload bytes
 IRVC_GIPHY_API_KEY      Giphy API key; the gif picker is disabled without it
+IRVC_TRUSTED_USERS      comma-separated usernames; everyone is trusted when unset
 ```
 
 LiveKit key/secret must match the LiveKit server config and ours. Voice is disabled when the LiveKit vars are unset.

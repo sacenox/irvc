@@ -2,6 +2,7 @@ export interface User {
   id: number;
   username: string;
   createdAt: number;
+  trusted: boolean;
 }
 
 export interface UserSummary {
@@ -11,8 +12,9 @@ export interface UserSummary {
 
 export interface Channel {
   id: number;
-  type: "text" | "voice" | "dm";
+  type: "text" | "voice" | "dm" | "group";
   name: string;
+  members?: number[];
   position: number;
   permanent: boolean;
   unread?: number;
@@ -39,6 +41,23 @@ export interface Message {
   editedAt?: number;
   reactions?: Partial<Record<Reaction, string[]>>;
   preview?: Preview;
+}
+
+export type GroupMention = "everyone" | "here";
+
+export type MentionKind = "direct" | GroupMention;
+
+export interface Mention {
+  message: Message;
+  channel: Channel;
+  kind: MentionKind;
+  unread: boolean;
+}
+
+export interface MentionPage {
+  mentions: Mention[];
+  hasMore: boolean;
+  unread: { channelId: number; kind: MentionKind; count: number }[];
 }
 
 export interface MessagePage {
@@ -71,7 +90,8 @@ export interface WSEvent {
     | "ring_end"
     | "pin"
     | "unpin"
-    | "typing";
+    | "typing"
+    | "mentions";
   message?: Message;
   users?: string[];
   roster?: UserSummary[];
