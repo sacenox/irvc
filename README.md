@@ -1,113 +1,214 @@
-# IRVC — Internet Relay Voice Chat
+# irvc
 
-A WebRTC-powered text and voice chat. Private, self-hosted, personal server.
-See [irvc.md](./irvc.md) for the design and [DEPLOY.md](./DEPLOY.md) for the
-deployment runbook.
+Internet Relay Voice Chat. A self-hosted text, voice and video chat server for
+a small group of people. It sits somewhere between IRC and Discord.
 
-## Architecture
+Discord, Slack, and other chat and voice applications are expensive or gather
+user data. irvc is one Go binary and one SQLite file on a server you own.
 
-Three processes on one host:
+[![irvc in use: chat, mentions, a voice channel with a screen share, a group chat, a video call, and themes](docs/showcase.webp)](docs/showcase.mp4)
 
-- **livekit-server** — voice and screen share. Ephemeral rooms.
-- **irvc** (this repo, Go) — API, auth, text chat and presence over WebSocket,
-  media uploads, SQLite.
-- **Caddy** — TLS + reverse proxy for the frontend, API, and LiveKit signal.
+The same 48 seconds as a video you can pause: [docs/showcase.mp4](docs/showcase.mp4).
 
-## Local dev (Podman)
+## What it does
 
-An alternate, disposable dev path that does not touch the bare-metal setup:
-`deploy/dev/` builds irvc + the frontend into one image and runs it with
-LiveKit under Podman.
+- **Text.** Channels, 1-on-1 DMs, and private group chats. Markdown, code
+  blocks, link previews, reactions, pins, editing and deleting. History loads
+  as you scroll, and unread counts follow you across devices.
+- **Mentions.** `@name`, `@everyone` and `@here`, with a view that lists yours.
+  You can mute `@everyone` and `@here` per channel.
+- **Media.** Paste or drop an image or a video into a message. With a Giphy
+  key, `/gif` searches for one.
+- **Voice.** Voice channels you join with one click. Mute, deafen, per-person
+  volume, a noise gate, and noise suppression. You see who is in a channel
+  before you join it.
+- **Video and screen share.** 1-on-1 voice and video calls inside a DM, with a
+  ring. Share a screen, with its audio, into any call.
+- **Themes.** Dark and light, a set of palettes, your own colors for every
+  role, and three text sizes.
+- **Accounts.** Invite only. Each invite link works once and expires in 14
+  days. An optional list of trusted users limits who creates and deletes
+  channels.
+
+It is built for a handful of friends on one small server. There is no message
+search, no email and no federation, and video calls are 1-on-1 only. A
+forgotten password is reset by hand in the database.
+
+## Quick start
+
+You need Go 1.27 or newer, and Node. We build with Node 26.
+
+1. Build the server and the web app.
+
+       git clone https://github.com/sacenox/irvc.git
+       cd irvc
+       make
+
+2. Make a session secret. Keep it, because changing it logs everyone out.
+
+       export IRVC_SESSION_SECRET=$(./irvc --gen-secret)
+
+3. Create an invite for yourself. It prints a `/join?token=...` path.
+
+       ./irvc invite
+
+4. Start the server.
+
+       ./irvc
+
+5. Open `http://localhost:8080` followed by the path from step 3, and pick a
+   username and a password.
+
+Text chat works now. Run `./irvc invite` again for each person you add, or use
+the invite button in the app.
+
+Use `localhost`, not a LAN address. The session cookie is marked `Secure`,
+and browsers accept that over plain HTTP only on the local machine.
+
+### Add voice and video
+
+Calls run through [LiveKit](https://github.com/livekit/livekit), an open
+source WebRTC server. irvc only signs the tokens.
+
+1. Download `livekit-server` from the
+   [LiveKit releases](https://github.com/livekit/livekit/releases).
+
+2. Write `livekit.yaml`. The secret needs 32 characters or more.
+
+       port: 7880
+       rtc:
+         tcp_port: 7881
+         udp_port: 7882
+         use_external_ip: false
+       keys:
+         irvc: <a long random secret>
+
+3. Start it.
+
+       livekit-server --config livekit.yaml
+
+4. Restart irvc with three more variables. The secret is the one from step 2.
+
+       export IRVC_LIVEKIT_URL=ws://localhost:7880
+       export IRVC_LIVEKIT_API_KEY=irvc
+       export IRVC_LIVEKIT_SECRET=<the same secret>
+       ./irvc
+
+Voice channels and DM calls now connect.
+
+### Or run it in containers
+
+`deploy/dev` builds irvc and runs it beside LiveKit with one command. It needs
+Podman and `podman-compose`.
 
     cd deploy/dev
     podman-compose up -d --build
 
-Serves <http://localhost:8080>. The container serves the built frontend; run
-`cd web && npm run dev` for HMR (Vite proxies `/api` to `:8080`). See
-`deploy/dev/README.md` for invites, state, and reset.
+Open <http://localhost:8080> and log in as one of the test users in
+[deploy/dev/README.md](deploy/dev/README.md). This stack is for trying irvc
+and for development. Its accounts and secrets are public, so don't put it on
+the internet.
 
-## System dependencies
+## Put it on a server
 
-The deployment path below is bare Linux, no Docker. On Arch:
+Away from `localhost`, browsers only allow a microphone, a camera and the
+session cookie over HTTPS, so a real server needs a domain and TLS. This is the setup we run: irvc,
+LiveKit and [Caddy](https://caddyserver.com) on one Linux host, with systemd.
 
-    sudo pacman -S go nodejs npm caddy
+1. Point two names at the host, such as `chat.example.com` and
+   `livekit.example.com`.
 
-`livekit-server` is not packaged on Arch. Install its release binary to
-`~/.local/bin` (or `/usr/local/bin`) from the
-[livekit releases](https://github.com/livekit/livekit/releases).
+2. Open the firewall for TCP `80`, `443` and `7881`, and UDP `50000-60000`.
+   The last two carry the call media, and nothing proxies them.
 
-## Build
+3. Let Caddy terminate TLS for both names.
 
-`make` builds both the Go server and the web frontend. Or step by step:
+       chat.example.com {
+       	reverse_proxy 127.0.0.1:8080
+       }
 
-    go build -o irvc .
-    cd web && npm install && npm run build
+       livekit.example.com {
+       	reverse_proxy 127.0.0.1:7880
+       }
 
-`web/dist` is served by the Go process. `make test` runs the Go and npm tests;
-`make fmt` formats. For frontend work, `cd web && npm run dev` runs Vite.
+4. Give LiveKit a port range and let it advertise the host's public address.
+
+       port: 7880
+       rtc:
+         tcp_port: 7881
+         port_range_start: 50000
+         port_range_end: 60000
+         use_external_ip: true
+       keys:
+         irvc: <a long random secret>
+
+5. Put the configuration in a file only root can read, such as
+   `/etc/irvc.env`.
+
+       IRVC_LISTEN_ADDR=127.0.0.1:8080
+       IRVC_SESSION_SECRET=<output of ./irvc --gen-secret>
+       IRVC_LIVEKIT_URL=wss://livekit.example.com
+       IRVC_LIVEKIT_API_KEY=irvc
+       IRVC_LIVEKIT_SECRET=<the secret from step 4>
+
+6. Run irvc under systemd. It serves `web/dist` and writes `irvc.db` and
+   `media/` relative to its working directory, so point that at the checkout.
+
+       [Unit]
+       Description=irvc
+       After=network-online.target
+       Wants=network-online.target
+
+       [Service]
+       WorkingDirectory=/srv/irvc
+       ExecStart=/srv/irvc/irvc
+       EnvironmentFile=/etc/irvc.env
+       User=irvc
+       Restart=on-failure
+
+       [Install]
+       WantedBy=multi-user.target
+
+   Run `livekit-server --config /etc/livekit.yaml` the same way.
+
+`irvc.db` and the `media` directory are the only state. Back up both.
 
 ## Configuration
 
-Secrets come from the shell env:
+irvc reads its configuration from the environment.
 
-| Var | Default | Notes |
+| Variable | Default | Meaning |
 | --- | --- | --- |
-| `IRVC_LISTEN_ADDR` | `:8080` | |
-| `IRVC_DB_PATH` | `irvc.db` | SQLite file, the only state |
-| `IRVC_SESSION_SECRET` | — | **required**; signs session cookies |
-| `IRVC_LIVEKIT_URL` | — | e.g. `wss://livekit.example.com` (browser-facing) |
-| `IRVC_LIVEKIT_API_KEY` | — | must match livekit-server |
-| `IRVC_LIVEKIT_SECRET` | — | must match livekit-server |
-| `IRVC_MEDIA_DIR` | `media` | uploaded media storage, the only other state |
-| `IRVC_MAX_UPLOAD` | `8388608` | max media upload bytes |
-| `IRVC_GIPHY_API_KEY` | — | Giphy API key; `/gif` and the gif picker are disabled without it |
+| `IRVC_SESSION_SECRET` | none | Required. Signs the session cookies. |
+| `IRVC_LISTEN_ADDR` | `:8080` | Address to listen on. |
+| `IRVC_DB_PATH` | `irvc.db` | The SQLite file. |
+| `IRVC_MEDIA_DIR` | `media` | Where uploads are stored. |
+| `IRVC_MAX_UPLOAD` | `8388608` | Largest upload, in bytes. |
+| `IRVC_LIVEKIT_URL` | none | The LiveKit URL the browser connects to. |
+| `IRVC_LIVEKIT_API_KEY` | none | Must match a key in `livekit.yaml`. |
+| `IRVC_LIVEKIT_SECRET` | none | Must match that key's secret. |
+| `IRVC_GIPHY_API_KEY` | none | Turns on `/gif` and the gif picker. |
+| `IRVC_TRUSTED_USERS` | none | Comma-separated usernames. Only they create and delete channels. Unset means everyone can. |
 
-Voice is disabled if the LiveKit vars are unset.
+Voice and video are off until the three LiveKit variables are set.
 
-The address, DB, media, upload, and LiveKit URL settings also have flags
-(`--listen`, `--db`, `--media-dir`, `--max-upload`, `--livekit-url`). Run
-`./irvc --help`. `./irvc --gen-secret` prints a random session secret.
+The address, database, media directory, upload size and LiveKit URL also have
+flags. Run `./irvc --help`.
 
-Example `livekit.yaml` (run with `livekit-server --config livekit.yaml`):
+## Development
 
-    port: 7880
-    rtc:
-      tcp_port: 7881
-      port_range_start: 50000
-      port_range_end: 60000
-      use_external_ip: true
-    keys:
-      irvc: <IRVC_LIVEKIT_SECRET>
+    make          # build the server and the web app
+    make test     # go test, and the npm tests if there are any
+    make fmt      # goimports, oxfmt and oxlint
 
-## Invites
+The server is the Go files in the repo root. The web app is React and
+TypeScript in `web/`, and the built `web/dist` is served by the Go process.
+For hot reload, run `npm run dev` in `web/`. Vite proxies `/api` to `:8080`.
 
-Single-use, 14-day expiry. Create one:
+[deploy/dev](deploy/dev/README.md) is a full local stack in containers, with
+LiveKit and six test users. [irvc.md](irvc.md) is the design document.
+[fruit/README.md](fruit/README.md) explains how to add color schemes.
 
-    ./irvc invite
+## License
 
-It prints the token and a `/join?token=...` link. Revoke = delete the row.
-
-## Run
-
-    export IRVC_SESSION_SECRET=...
-    export IRVC_LIVEKIT_URL=wss://livekit.example.com
-    export IRVC_LIVEKIT_API_KEY=irvc
-    export IRVC_LIVEKIT_SECRET=...
-    ./irvc
-
-Caddy terminates TLS and proxies both hosts to their local ports:
-
-    irvc.example.com {
-    	reverse_proxy 127.0.0.1:8080
-    }
-
-    livekit.example.com {
-    	reverse_proxy 127.0.0.1:7880
-    }
-
-Media ports (`7881/tcp`, `50000-60000/udp`) are exposed raw, not proxied;
-open them in the host firewall.
-
-## Service
-
-Run both under systemd so they start on boot and restart on crash.
+[MIT](LICENSE.md).

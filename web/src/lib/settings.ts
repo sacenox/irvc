@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import type { GroupMention } from "./types";
 
 // "normal" is our own pinned 16px default. "default" means the browser's root
 // font size, which the user may have changed. Old stored "default" values are
@@ -32,6 +33,7 @@ export interface Settings {
   ringSound: boolean;
   screenShareQuality: ScreenShareQuality;
   fontSize: FontSize;
+  mutedMentions: Record<GroupMention, number[]>;
 }
 
 export const defaultSettings: Settings = {
@@ -51,6 +53,7 @@ export const defaultSettings: Settings = {
   ringSound: true,
   screenShareQuality: "720p",
   fontSize: "normal",
+  mutedMentions: { everyone: [], here: [] },
 };
 
 const key = "irvc.settings";

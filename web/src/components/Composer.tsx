@@ -10,6 +10,7 @@ import { ImagePlus, SendHorizontal, Smile, X } from "lucide-react";
 import { cn } from "cn";
 import { Button, IconButton } from "@/ui";
 import { api, gifs, upload } from "../lib/api";
+import { groupMentions } from "../lib/mentions";
 import { toast } from "../lib/toast";
 import type { Channel, Gif, UserSummary } from "../lib/types";
 
@@ -52,8 +53,10 @@ export default function Composer({
   }
 
   function suggest(query: string) {
-    const q = query.toLowerCase();
-    return users.filter((u) => u.username.toLowerCase().startsWith(q)).slice(0, maxSuggestions);
+    const matching = (names: readonly string[]) =>
+      names.filter((name) => name.toLowerCase().startsWith(query.toLowerCase()));
+    const names = matching(users.map((u) => u.username)).slice(0, maxSuggestions);
+    return [...new Set([...names, ...matching(groupMentions)])];
   }
 
   // detectMention looks for an "@partial" token ending at the caret.
@@ -145,7 +148,7 @@ export default function Composer({
         else if (e.key === "ArrowUp")
           setMention({ ...mention, index: (mention.index - 1 + matches.length) % matches.length });
         else if (e.key === "Escape") setMention(null);
-        else chooseMention(matches[mention.index].username);
+        else chooseMention(matches[mention.index]);
         return;
       }
     }
@@ -201,15 +204,15 @@ export default function Composer({
       )}
       {mention && suggest(mention.query).length > 0 && (
         <div className="absolute bottom-full left-2 z-40 mb-1 w-56 overflow-hidden rounded-lg border border-line bg-raised py-1 shadow-xl md:left-3">
-          {suggest(mention.query).map((u, i) => (
+          {suggest(mention.query).map((name, i) => (
             <button
-              key={u.id}
+              key={name}
               type="button"
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => chooseMention(u.username)}
+              onClick={() => chooseMention(name)}
               className={cn("menu-item", i === mention.index && "bg-surface")}
             >
-              {u.username}
+              {name}
             </button>
           ))}
         </div>
@@ -246,7 +249,7 @@ export default function Composer({
         <textarea
           ref={textarea}
           rows={1}
-          placeholder={`message ${channel.type === "dm" ? "@" : "#"}${channel.name}`}
+          placeholder={`message ${{ text: "#", voice: "", dm: "@", group: "" }[channel.type]}${channel.name}`}
           value={body}
           onChange={(e) => {
             setBody(e.target.value);

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -28,26 +30,65 @@ func parseDM(name string) (int64, int64, bool) {
 	return u1, u2, true
 }
 
-// dmPeer returns the other participant of a DM named name, if userID is one.
-func dmPeer(name string, userID int64) (int64, bool) {
-	u1, u2, ok := parseDM(name)
-	if !ok || (u1 != userID && u2 != userID) {
-		return 0, false
+func channelUsers(db *sql.DB, channelID int64) (string, []int64, error) {
+	var chType, name string
+	if err := db.QueryRow(`SELECT type, name FROM channels WHERE id = ?`, channelID).Scan(&chType, &name); err != nil {
+		return "", nil, err
 	}
-	if u1 == userID {
-		return u2, true
+	if chType == "dm" {
+		u1, u2, _ := parseDM(name)
+		return chType, []int64{u1, u2}, nil
 	}
-	return u1, true
+	query, args := `SELECT id FROM users ORDER BY id`, []any{}
+	if chType == "group" {
+		query, args = `SELECT user_id FROM members WHERE channel_id = ? ORDER BY user_id`, []any{channelID}
+	}
+	rows, err := db.Query(query, args...)
+	if err != nil {
+		return "", nil, err
+	}
+	defer rows.Close()
+	users := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return "", nil, err
+		}
+		users = append(users, id)
+	}
+	return chType, users, rows.Err()
 }
 
-func (s *Server) notifyChannel(channelType, channelName string, ev event) {
-	if channelType == "dm" {
-		if u1, u2, ok := parseDM(channelName); ok {
-			s.hub.sendTo(ev, u1, u2)
-		}
-		return
+func (s *Server) notifyChannel(channelID int64, ev event) {
+	if _, users, err := channelUsers(s.db, channelID); err == nil {
+		s.hub.sendTo(ev, users...)
 	}
-	s.hub.broadcast(ev)
+}
+
+func (s *Server) usernames() map[int64]string {
+	names := map[int64]string{}
+	for _, u := range s.hub.roster() {
+		names[u.ID] = u.Username
+	}
+	return names
+}
+
+func chatFor(ch Channel, users []int64, viewer int64, names map[int64]string) Channel {
+	others := []string{}
+	for _, id := range users {
+		if id != viewer && names[id] != "" {
+			others = append(others, names[id])
+		}
+	}
+	sort.Strings(others)
+	ch.Name = strings.Join(others, ", ")
+	if ch.Name == "" {
+		ch.Name = names[viewer]
+	}
+	if ch.Type == "group" {
+		ch.Members = users
+	}
+	return ch
 }
 
 func validChannelName(name string) bool {
@@ -65,10 +106,6 @@ func validChannelName(name string) bool {
 
 func (s *Server) handleChannels(c *gin.Context) {
 	user := c.MustGet("user").(User)
-	users := map[int64]string{}
-	for _, u := range s.hub.roster() {
-		users[u.ID] = u.Username
-	}
 	rows, err := s.db.Query(
 		`SELECT c.id, c.type, c.name, c.position, c.permanent,
 		        (SELECT COUNT(*) FROM messages m
@@ -83,26 +120,25 @@ func (s *Server) handleChannels(c *gin.Context) {
 		return
 	}
 	defer rows.Close()
-	channels := []Channel{}
+	all := []Channel{}
 	for rows.Next() {
 		var ch Channel
 		if err := rows.Scan(&ch.ID, &ch.Type, &ch.Name, &ch.Position, &ch.Permanent, &ch.Unread); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 			return
 		}
-		if ch.Type == "dm" {
-			u1, u2, ok := parseDM(ch.Name)
-			if !ok || (u1 != user.ID && u2 != user.ID) {
-				continue
-			}
-			peerID := u1
-			if u1 == user.ID {
-				peerID = u2
-			}
-			ch.Name = users[peerID]
-			if ch.Name == "" {
-				continue
-			}
+		all = append(all, ch)
+	}
+	rows.Close()
+	names := s.usernames()
+	channels := []Channel{}
+	for _, ch := range all {
+		_, users, err := channelUsers(s.db, ch.ID)
+		if err != nil || !slices.Contains(users, user.ID) {
+			continue
+		}
+		if ch.Type == "dm" || ch.Type == "group" {
+			ch = chatFor(ch, users, user.ID, names)
 		}
 		channels = append(channels, ch)
 	}
@@ -118,7 +154,7 @@ func (s *Server) handleMarkRead(c *gin.Context) {
 		return
 	}
 	user := c.MustGet("user").(User)
-	if _, _, ok := s.checkTextOrDM(c, channelID, user.ID); !ok {
+	if !s.checkTextOrDM(c, channelID, user.ID) {
 		return
 	}
 	var lastID int64
@@ -201,7 +237,7 @@ func (s *Server) handleDeleteChannel(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
 	}
-	if ch.Type == "dm" {
+	if ch.Type != "text" && ch.Type != "voice" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "not a channel"})
 		return
 	}
@@ -255,8 +291,6 @@ func (s *Server) handleOpenDM(c *gin.Context) {
 	c.JSON(http.StatusOK, ch)
 }
 
-// handleRing propagates a DM call ring, or its end, to the other participant
-// so their client can sound the incoming-call tone.
 func (s *Server) handleRing(ringing bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		channelID, err := strconv.ParseInt(c.Param("id"), 10, 64)
@@ -265,52 +299,61 @@ func (s *Server) handleRing(ringing bool) gin.HandlerFunc {
 			return
 		}
 		user := c.MustGet("user").(User)
-		var chType, chName string
-		if err := s.db.QueryRow(`SELECT type, name FROM channels WHERE id = ?`, channelID).Scan(&chType, &chName); err != nil {
+		chType, users, err := channelUsers(s.db, channelID)
+		if err != nil {
 			c.JSON(http.StatusNotFound, gin.H{"error": "channel not found"})
+			return
+		}
+		if !slices.Contains(users, user.ID) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 			return
 		}
 		if chType != "dm" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "not a dm"})
 			return
 		}
-		peerID, ok := dmPeer(chName, user.ID)
-		if !ok {
-			c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
-			return
-		}
+		ev := event{Type: "ring_end", ChannelID: channelID}
 		if ringing {
-			s.hub.sendTo(event{Type: "ring", ChannelID: channelID}, peerID)
-		} else {
-			s.hub.sendTo(event{Type: "ring_end", ChannelID: channelID}, peerID)
+			ev.Type = "ring"
+		}
+		for _, id := range users {
+			if id != user.ID {
+				s.hub.sendTo(ev, id)
+			}
 		}
 		c.Status(http.StatusNoContent)
 	}
 }
 
-func (s *Server) checkTextOrDM(c *gin.Context, channelID, userID int64) (string, string, bool) {
-	var chType, chName string
-	if err := s.db.QueryRow(`SELECT type, name FROM channels WHERE id = ?`, channelID).Scan(&chType, &chName); err != nil {
-		if err == sql.ErrNoRows {
-			c.JSON(http.StatusNotFound, gin.H{"error": "channel not found"})
-			return "", "", false
-		}
+func (s *Server) checkTextOrDM(c *gin.Context, channelID, userID int64) bool {
+	chType, users, err := channelUsers(s.db, channelID)
+	switch {
+	case err == sql.ErrNoRows:
+		c.JSON(http.StatusNotFound, gin.H{"error": "channel not found"})
+	case err != nil:
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
-		return "", "", false
-	}
-	if chType == "dm" {
-		u1, u2, ok := parseDM(chName)
-		if !ok || (u1 != userID && u2 != userID) {
-			c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
-			return "", "", false
-		}
-		return chType, chName, true
-	}
-	if chType != "text" {
+	case !slices.Contains(users, userID):
+		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+	case chType == "voice":
 		c.JSON(http.StatusBadRequest, gin.H{"error": "not a text channel"})
-		return "", "", false
+	default:
+		return true
 	}
-	return chType, chName, true
+	return false
+}
+
+func (s *Server) checkOwnMessage(c *gin.Context, msgID, userID int64) bool {
+	var channelID int64
+	err := s.db.QueryRow(`SELECT channel_id FROM messages WHERE id = ? AND user_id = ?`, msgID, userID).Scan(&channelID)
+	switch {
+	case err == sql.ErrNoRows:
+		c.JSON(http.StatusNotFound, gin.H{"error": "message not found"})
+	case err != nil:
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+	default:
+		return s.checkTextOrDM(c, channelID, userID)
+	}
+	return false
 }
 
 // messagePage is how many messages a page of history holds.
@@ -325,7 +368,7 @@ func (s *Server) handleMessages(c *gin.Context) {
 		return
 	}
 	user := c.MustGet("user").(User)
-	if _, _, ok := s.checkTextOrDM(c, channelID, user.ID); !ok {
+	if !s.checkTextOrDM(c, channelID, user.ID) {
 		return
 	}
 	// Without a cursor, anything above every id: the newest page.
@@ -371,7 +414,7 @@ func (s *Server) handlePins(c *gin.Context) {
 		return
 	}
 	user := c.MustGet("user").(User)
-	if _, _, ok := s.checkTextOrDM(c, channelID, user.ID); !ok {
+	if !s.checkTextOrDM(c, channelID, user.ID) {
 		return
 	}
 	rows, err := s.db.Query(
@@ -414,10 +457,10 @@ func (s *Server) handlePinMessage(c *gin.Context) {
 		return
 	}
 	user := c.MustGet("user").(User)
-	if _, _, ok := s.checkTextOrDM(c, channelID, user.ID); !ok {
+	if !s.checkTextOrDM(c, channelID, user.ID) {
 		return
 	}
-	m, chType, chName, ok := s.loadMessage(msgID, channelID)
+	m, ok := s.loadMessage(msgID)
 	if !ok {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
@@ -429,7 +472,7 @@ func (s *Server) handlePinMessage(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
 	}
-	s.notifyChannel(chType, chName, event{Type: "pin", Message: &m})
+	s.notifyChannel(channelID, event{Type: "pin", Message: &m})
 	c.JSON(http.StatusOK, m)
 }
 
@@ -449,8 +492,7 @@ func (s *Server) handleUnpinMessage(c *gin.Context) {
 		return
 	}
 	user := c.MustGet("user").(User)
-	chType, chName, ok := s.checkTextOrDM(c, m.ChannelID, user.ID)
-	if !ok {
+	if !s.checkTextOrDM(c, m.ChannelID, user.ID) {
 		return
 	}
 	if _, err := s.db.Exec(`DELETE FROM pins WHERE message_id = ?`, msgID); err != nil {
@@ -458,7 +500,7 @@ func (s *Server) handleUnpinMessage(c *gin.Context) {
 		return
 	}
 	m.ID = msgID
-	s.notifyChannel(chType, chName, event{Type: "unpin", Message: &m})
+	s.notifyChannel(m.ChannelID, event{Type: "unpin", Message: &m})
 	c.Status(http.StatusNoContent)
 }
 
@@ -577,8 +619,7 @@ func (s *Server) handleSendMessage(c *gin.Context) {
 		return
 	}
 	user := c.MustGet("user").(User)
-	chType, chName, ok := s.checkTextOrDM(c, channelID, user.ID)
-	if !ok {
+	if !s.checkTextOrDM(c, channelID, user.ID) {
 		return
 	}
 	now := time.Now().Unix()
@@ -592,7 +633,11 @@ func (s *Server) handleSendMessage(c *gin.Context) {
 	}
 	id, _ := res.LastInsertId()
 	msg := Message{ID: id, ChannelID: channelID, UserID: user.ID, Username: user.Username, Body: body, CreatedAt: now}
-	s.notifyChannel(chType, chName, event{Type: "message", Message: &msg})
+	if err := s.recordMentions(msg); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+		return
+	}
+	s.notifyChannel(channelID, event{Type: "message", Message: &msg})
 	go s.refreshPreview(id)
 	c.JSON(http.StatusOK, msg)
 }
@@ -613,6 +658,9 @@ func (s *Server) handleEditMessage(c *gin.Context) {
 		return
 	}
 	user := c.MustGet("user").(User)
+	if !s.checkOwnMessage(c, msgID, user.ID) {
+		return
+	}
 	now := time.Now().Unix()
 	var m Message
 	err = s.db.QueryRow(
@@ -629,12 +677,14 @@ func (s *Server) handleEditMessage(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
 	}
+	if err := s.recordMentions(m); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+		return
+	}
 	m.Username = user.Username
 	m.Reactions = s.messageReactions(m.ID)
 	m.Preview = s.messagePreview(m.ID)
-	var chType, chName string
-	s.db.QueryRow(`SELECT type, name FROM channels WHERE id = ?`, m.ChannelID).Scan(&chType, &chName)
-	s.notifyChannel(chType, chName, event{Type: "message_edit", Message: &m})
+	s.notifyChannel(m.ChannelID, event{Type: "message_edit", Message: &m})
 	go s.refreshPreview(m.ID)
 	c.JSON(http.StatusOK, m)
 }
@@ -676,8 +726,7 @@ func (s *Server) handleToggleReaction(c *gin.Context) {
 		return
 	}
 	user := c.MustGet("user").(User)
-	chType, chName, ok := s.checkTextOrDM(c, m.ChannelID, user.ID)
-	if !ok {
+	if !s.checkTextOrDM(c, m.ChannelID, user.ID) {
 		return
 	}
 	res, err := s.db.Exec(
@@ -699,7 +748,7 @@ func (s *Server) handleToggleReaction(c *gin.Context) {
 	}
 	m.Reactions = s.messageReactions(m.ID)
 	m.Preview = s.messagePreview(m.ID)
-	s.notifyChannel(chType, chName, event{Type: "message_edit", Message: &m})
+	s.notifyChannel(m.ChannelID, event{Type: "message_edit", Message: &m})
 	c.JSON(http.StatusOK, m)
 }
 
@@ -710,6 +759,14 @@ func (s *Server) handleDeleteMessage(c *gin.Context) {
 		return
 	}
 	user := c.MustGet("user").(User)
+	if !s.checkOwnMessage(c, msgID, user.ID) {
+		return
+	}
+	mentioned, err := s.mentionedUsers(msgID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+		return
+	}
 	var m Message
 	err = s.db.QueryRow(
 		`DELETE FROM messages WHERE id = ? AND user_id = ? RETURNING id, channel_id`,
@@ -723,8 +780,7 @@ func (s *Server) handleDeleteMessage(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
 	}
-	var chType, chName string
-	s.db.QueryRow(`SELECT type, name FROM channels WHERE id = ?`, m.ChannelID).Scan(&chType, &chName)
-	s.notifyChannel(chType, chName, event{Type: "message_delete", Message: &m})
+	s.notifyChannel(m.ChannelID, event{Type: "message_delete", Message: &m})
+	s.hub.sendTo(event{Type: "mentions"}, mentioned...)
 	c.Status(http.StatusNoContent)
 }

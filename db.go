@@ -13,15 +13,17 @@ type User struct {
 	Username  string `json:"username"`
 	PassHash  string `json:"-"`
 	CreatedAt int64  `json:"createdAt"`
+	Trusted   bool   `json:"trusted"`
 }
 
 type Channel struct {
-	ID        int64  `json:"id"`
-	Type      string `json:"type"`
-	Name      string `json:"name"`
-	Position  int    `json:"position"`
-	Permanent bool   `json:"permanent"`
-	Unread    int    `json:"unread"`
+	ID        int64   `json:"id"`
+	Type      string  `json:"type"`
+	Name      string  `json:"name"`
+	Position  int     `json:"position"`
+	Permanent bool    `json:"permanent"`
+	Unread    int     `json:"unread"`
+	Members   []int64 `json:"members,omitempty"`
 }
 
 type Message struct {
@@ -102,6 +104,18 @@ CREATE TABLE IF NOT EXISTS read_state (
 	updated_at           INTEGER NOT NULL,
 	PRIMARY KEY (user_id, channel_id)
 );
+CREATE TABLE IF NOT EXISTS members (
+	channel_id INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+	user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	PRIMARY KEY (channel_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS mentions (
+	message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+	user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	kind       TEXT NOT NULL,
+	PRIMARY KEY (message_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_mentions_user ON mentions(user_id, message_id);
 CREATE INDEX IF NOT EXISTS idx_messages_channel ON messages(channel_id, id);
 CREATE INDEX IF NOT EXISTS idx_pins_channel ON pins(channel_id, message_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_channels_dm ON channels(name) WHERE type = 'dm';
@@ -117,7 +131,7 @@ func migrate(db *sql.DB) {
 	db.Exec(`ALTER TABLE channels ADD COLUMN permanent INTEGER NOT NULL DEFAULT 0`)
 	db.Exec(`UPDATE channels SET permanent = 1 WHERE name = 'general' AND type IN ('text', 'voice')`)
 	var n int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM channels WHERE type != 'dm'`).Scan(&n); err != nil {
+	if err := db.QueryRow(`SELECT COUNT(*) FROM channels WHERE type IN ('text', 'voice')`).Scan(&n); err != nil {
 		log.Fatalf("count channels: %v", err)
 	}
 	if n > 0 {

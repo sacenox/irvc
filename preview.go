@@ -389,29 +389,24 @@ func (s *Server) refreshPreview(msgID int64) {
 	}
 }
 
-// broadcastMessage re-reads a message and sends it to the channel's audience as
-// an edit, so clients replace their copy.
 func (s *Server) broadcastMessage(msgID, channelID int64) {
-	if m, chType, chName, ok := s.loadMessage(msgID, channelID); ok {
-		s.notifyChannel(chType, chName, event{Type: "message_edit", Message: &m})
+	if m, ok := s.loadMessage(msgID); ok {
+		s.notifyChannel(channelID, event{Type: "message_edit", Message: &m})
 	}
 }
 
-// loadMessage reads a message as clients see it, plus its channel's type and
-// name for routing.
-func (s *Server) loadMessage(msgID, channelID int64) (m Message, chType, chName string, ok bool) {
+func (s *Server) loadMessage(msgID int64) (m Message, ok bool) {
 	var raw sql.NullString
 	err := s.db.QueryRow(
 		`SELECT m.id, m.channel_id, m.user_id, u.username, m.body, m.created_at, COALESCE(m.edited_at, 0), m.preview
 		 FROM messages m JOIN users u ON u.id = m.user_id WHERE m.id = ?`, msgID,
 	).Scan(&m.ID, &m.ChannelID, &m.UserID, &m.Username, &m.Body, &m.CreatedAt, &m.EditedAt, &raw)
 	if err != nil {
-		return m, "", "", false
+		return m, false
 	}
 	m.Preview = decodePreview(raw.String)
 	m.Reactions = s.messageReactions(m.ID)
-	s.db.QueryRow(`SELECT type, name FROM channels WHERE id = ?`, channelID).Scan(&chType, &chName)
-	return m, chType, chName, true
+	return m, true
 }
 
 var errNoPreview = errors.New("no preview")
@@ -448,6 +443,9 @@ func (s *Server) handleDeletePreview(c *gin.Context) {
 		return
 	}
 	user := c.MustGet("user").(User)
+	if !s.checkOwnMessage(c, msgID, user.ID) {
+		return
+	}
 	channelID, err := s.removePreview(msgID, user.ID)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
@@ -459,11 +457,11 @@ func (s *Server) handleDeletePreview(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
 	}
-	m, chType, chName, ok := s.loadMessage(msgID, channelID)
+	m, ok := s.loadMessage(msgID)
 	if !ok {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
 	}
-	s.notifyChannel(chType, chName, event{Type: "message_edit", Message: &m})
+	s.notifyChannel(channelID, event{Type: "message_edit", Message: &m})
 	c.JSON(http.StatusOK, m)
 }

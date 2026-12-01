@@ -27,6 +27,9 @@ func drain(cs ...*client) {
 func TestTypingRelay(t *testing.T) {
 	db := OpenDB(filepath.Join(t.TempDir(), "t.db"))
 	h := newHub(db)
+	for i, name := range []string{"a", "b", "c"} {
+		db.Exec(`INSERT INTO users (id, username, pass_hash, created_at) VALUES (?, ?, 'x', 0)`, i+1, name)
+	}
 	a, b, outsider := testClient(h, 1, "a"), testClient(h, 2, "b"), testClient(h, 3, "c")
 
 	var text, dm int64

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -62,20 +63,17 @@ func (s *Server) handleVoiceToken(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad channel"})
 		return
 	}
-	var channelType, channelName string
-	if err := s.db.QueryRow(`SELECT type, name FROM channels WHERE id = ?`, channelID).Scan(&channelType, &channelName); err != nil {
+	user := c.MustGet("user").(User)
+	channelType, users, err := channelUsers(s.db, channelID)
+	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "channel not found"})
 		return
 	}
-	user := c.MustGet("user").(User)
-	// A DM call is a call in the DM, so it mints the same kind of token; only
-	// voice channels and the caller's own DMs may be joined.
-	if channelType == "dm" {
-		if _, ok := dmPeer(channelName, user.ID); !ok {
-			c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
-			return
-		}
-	} else if channelType != "voice" {
+	if !slices.Contains(users, user.ID) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		return
+	}
+	if channelType != "dm" && channelType != "voice" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "not a voice channel"})
 		return
 	}
