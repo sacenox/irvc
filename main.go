@@ -21,15 +21,17 @@ type Server struct {
 	previews *previewer
 }
 
-// usage prints out human readable usage for fs
 func usage(fs *flag.FlagSet) func() {
 	return func() {
 		w := fs.Output()
 		fmt.Fprint(w, `irvc - self-hosted WebRTC text and voice chat
 
 Usage:
-  irvc [flags]           run the server
-  irvc [flags] invite    create an invite and print its token
+  irvc [flags]                                   run the server
+  irvc [flags] invite                            create an invite and print its token
+  irvc [flags] bot create <username>             create a bot user and print a bearer token
+  irvc [flags] bot list                          list bot accounts and token counts
+  irvc [flags] bot revoke <username>             revoke all tokens for a bot account
 
 Flags:
 `)
@@ -45,7 +47,6 @@ See README.md for details.
 	}
 }
 
-// printFlags prints defaults like flag.PrintDefaults, but with GNU-style "--long" names
 func printFlags(fs *flag.FlagSet) {
 	fs.VisitAll(func(f *flag.Flag) {
 		name, usage := flag.UnquoteUsage(f)
@@ -63,7 +64,6 @@ func printFlags(fs *flag.FlagSet) {
 func main() {
 	cfg := LoadConfig()
 
-	// flags parsed before db/secret check so that --help always works
 	fs := flag.NewFlagSet("irvc", flag.ExitOnError)
 	fs.Usage = usage(fs)
 	fs.StringVar(&cfg.ListenAddr, "listen", cfg.ListenAddr, "IRVC_LISTEN_ADDR, address to listen on")
@@ -80,7 +80,7 @@ func main() {
 	}
 
 	cmd := fs.Arg(0)
-	if cmd != "" && cmd != "invite" {
+	if cmd != "" && cmd != "invite" && cmd != "bot" {
 		fmt.Fprintf(fs.Output(), "unknown command %q\n\n", cmd)
 		fs.Usage()
 		os.Exit(2)
@@ -91,6 +91,13 @@ func main() {
 
 	if cmd == "invite" {
 		makeInvite(db)
+		return
+	}
+	if cmd == "bot" {
+		if err := runBotCommand(db, fs.Args()[1:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
 		return
 	}
 	runServer(cfg, db)
