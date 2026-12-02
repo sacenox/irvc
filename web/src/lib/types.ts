@@ -31,6 +31,13 @@ export interface Preview {
   site?: string;
 }
 
+export interface ReplyRef {
+  id: number;
+  username?: string;
+  body?: string;
+  deleted?: boolean;
+}
+
 export interface Message {
   id: number;
   channelId: number;
@@ -39,8 +46,19 @@ export interface Message {
   body: string;
   createdAt: number;
   editedAt?: number;
+  replyToId?: number;
+  replyTo?: ReplyRef;
+  threadRootId?: number;
+  threadCount?: number;
+  threadLastAt?: number;
+  threadUsers?: string[];
   reactions?: Partial<Record<Reaction, string[]>>;
   preview?: Preview;
+}
+
+export interface ThreadResponse {
+  root: Message;
+  replies: Message[];
 }
 
 export type GroupMention = "everyone" | "here";

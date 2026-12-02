@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { EyeOff, Pencil, Pin, PinOff, Trash2, X } from "lucide-react";
+import { EyeOff, MessageSquare, Pencil, Pin, PinOff, Reply, Trash2, X } from "lucide-react";
 import { Button, IconButton } from "@/ui";
 import type { Message, Reaction } from "../lib/types";
 import { reactions } from "./MessageList";
@@ -18,6 +18,8 @@ export default function MessageActions({
   own,
   pinned,
   onReact,
+  onReply,
+  onThread,
   onPin,
   onEdit,
   onDelete,
@@ -29,6 +31,8 @@ export default function MessageActions({
   own: boolean;
   pinned: boolean;
   onReact: (reaction: Reaction) => void;
+  onReply?: () => void;
+  onThread?: () => void;
   onPin: () => void;
   onEdit: () => void;
   onDelete: () => void;
@@ -86,6 +90,16 @@ export default function MessageActions({
         </IconButton>
       ))}
       <span className="mx-1 h-6 w-px bg-line" />
+      {onReply && (
+        <Button size="sm" variant="ghost" onClick={onReply}>
+          <Reply /> reply
+        </Button>
+      )}
+      {onThread && (
+        <Button size="sm" variant="ghost" onClick={onThread}>
+          <MessageSquare /> thread
+        </Button>
+      )}
       <Button size="sm" variant="ghost" onClick={onPin}>
         {pinned ? <PinOff /> : <Pin />} {pinned ? "unpin" : "pin"}
       </Button>

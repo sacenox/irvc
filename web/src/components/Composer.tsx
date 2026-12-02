@@ -6,13 +6,14 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
-import { ImagePlus, SendHorizontal, Smile, X } from "lucide-react";
+import { CornerDownRight, ImagePlus, SendHorizontal, Smile, X } from "lucide-react";
 import { cn } from "cn";
 import { Button, IconButton } from "@/ui";
 import { api, gifs, upload } from "../lib/api";
 import { groupMentions } from "../lib/mentions";
+import { userColor } from "../lib/scheme";
 import { toast } from "../lib/toast";
-import type { Channel, Gif, UserSummary } from "../lib/types";
+import type { Channel, Gif, Message, UserSummary } from "../lib/types";
 
 const maxInputHeight = 200;
 const maxSuggestions = 8;
@@ -20,12 +21,20 @@ const maxSuggestions = 8;
 export default function Composer({
   channel,
   users,
+  replyTo,
+  onCancelReply,
+  threadRootId,
+  placeholder,
   onEditLast,
   onCollapse,
   onTyping,
 }: {
   channel: Channel;
   users: UserSummary[];
+  replyTo?: Message | null;
+  onCancelReply?: () => void;
+  threadRootId?: number;
+  placeholder?: string;
   onEditLast: () => void;
   onCollapse: () => void;
   onTyping: () => void;
@@ -44,6 +53,10 @@ export default function Composer({
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, maxInputHeight)}px`;
   }, [body]);
+
+  useEffect(() => {
+    if (replyTo) textarea.current?.focus();
+  }, [replyTo]);
 
   function insert(text: string) {
     const el = textarea.current;
@@ -86,7 +99,9 @@ export default function Composer({
   // browser-playable video. The name check catches files the browser gave no
   // type, so the server can refuse them out loud instead of them vanishing.
   const media = (f: File) =>
-    f.type.startsWith("image/") || f.type.startsWith("video/") || /\.(png|jpe?g|gif|webp|mp4|webm)$/i.test(f.name);
+    f.type.startsWith("image/") ||
+    f.type.startsWith("video/") ||
+    /\.(png|jpe?g|gif|webp|mp4|webm)$/i.test(f.name);
 
   async function attach(files: File[]) {
     const failed: string[] = [];
@@ -121,15 +136,21 @@ export default function Composer({
   async function send() {
     const text = body.trim();
     if (!text) return;
+    const target = replyTo;
     setBody("");
     setMention(null);
     if (text === "/collapse") return onCollapse();
     const gif = /^\/gif(?:\s+(.*))?$/.exec(text);
     if (gif) return void openGifs(gif[1]?.trim() ?? "");
+    onCancelReply?.();
     try {
       await api(`/channels/${channel.id}/messages`, {
         method: "POST",
-        body: JSON.stringify({ body: text }),
+        body: JSON.stringify({
+          body: text,
+          ...(target ? { replyToId: target.id } : {}),
+          ...(threadRootId ? { threadRootId } : {}),
+        }),
       });
     } catch (e) {
       setBody(text);
@@ -152,7 +173,10 @@ export default function Composer({
         return;
       }
     }
-    if (e.key === "ArrowUp" && !body) {
+    if (e.key === "Escape" && replyTo) {
+      e.preventDefault();
+      onCancelReply?.();
+    } else if (e.key === "ArrowUp" && !body) {
       e.preventDefault();
       onEditLast();
     } else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -174,6 +198,7 @@ export default function Composer({
   const attachRef = useRef(attach);
   attachRef.current = attach;
   useEffect(() => {
+    if (threadRootId) return;
     const files = (e: DragEvent) => e.dataTransfer?.types.includes("Files") ?? false;
     const onDragOver = (e: DragEvent) => {
       if (files(e)) e.preventDefault();
@@ -189,7 +214,7 @@ export default function Composer({
       window.removeEventListener("dragover", onDragOver);
       window.removeEventListener("drop", onDrop);
     };
-  }, []);
+  }, [threadRootId]);
 
   return (
     <div className="relative shrink-0 px-2 pt-1 pb-2 md:px-3 md:pb-3">
@@ -215,6 +240,29 @@ export default function Composer({
               {name}
             </button>
           ))}
+        </div>
+      )}
+      {replyTo && (
+        <div className="mb-1 flex items-center gap-1.5 rounded-md border border-line bg-surface px-2.5 py-1 text-xs">
+          <CornerDownRight size={13} className="shrink-0 text-faint" />
+          <span className="shrink-0 text-faint">replying to</span>
+          <span
+            className="shrink-0 font-medium text-accent"
+            style={{ color: userColor(replyTo.username, "var(--accent)") }}
+          >
+            {replyTo.username}
+          </span>
+          <span className="min-w-0 flex-1 truncate text-muted">
+            {replyTo.body.replace(/\s+/g, " ")}
+          </span>
+          <IconButton
+            label="cancel reply"
+            size="sm"
+            className="size-6 shrink-0"
+            onClick={onCancelReply}
+          >
+            <X size={13} />
+          </IconButton>
         </div>
       )}
       <form
@@ -249,7 +297,10 @@ export default function Composer({
         <textarea
           ref={textarea}
           rows={1}
-          placeholder={`message ${{ text: "#", voice: "", dm: "@", group: "" }[channel.type]}${channel.name}`}
+          placeholder={
+            placeholder ??
+            `message ${{ text: "#", voice: "", dm: "@", group: "" }[channel.type]}${channel.name}`
+          }
           value={body}
           onChange={(e) => {
             setBody(e.target.value);
