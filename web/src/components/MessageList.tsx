@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef } from "react";
-import { Heart, Laugh, MoreHorizontal, ThumbsDown, ThumbsUp } from "lucide-react";
+import { CornerDownRight, Heart, Laugh, MoreHorizontal, ThumbsDown, ThumbsUp } from "lucide-react";
 import { cn } from "cn";
 import { IconButton, TextArea } from "@/ui";
 import { groupMentions } from "../lib/mentions";
@@ -45,7 +45,9 @@ export default function MessageList({
   hidePreviews,
   editing,
   activeId,
+  highlightedId,
   onSelect,
+  onJumpTo,
   onLoadOlder,
   onToggleImages,
   onTogglePreview,
@@ -64,7 +66,9 @@ export default function MessageList({
   hidePreviews: boolean;
   editing: { id: number; body: string } | null;
   activeId: number | null;
+  highlightedId?: number | null;
   onSelect: (msg: Message, anchor: HTMLElement) => void;
+  onJumpTo?: (id: number) => void;
   onLoadOlder: () => void;
   onToggleImages: (id: number) => void;
   onTogglePreview: (id: number) => void;
@@ -170,6 +174,7 @@ export default function MessageList({
           const grouped =
             !action &&
             !newDay &&
+            !m.replyTo &&
             prev !== undefined &&
             !prev.body.startsWith("/me ") &&
             prev.username === m.username &&
@@ -184,12 +189,14 @@ export default function MessageList({
                 username={username}
                 mentioned={mentions(m, username, mutedMentions)}
                 active={activeId === m.id}
+                highlighted={highlightedId === m.id}
                 editing={editing?.id === m.id}
                 editBody={editing?.body ?? ""}
                 collapsed={collapsed.has(m.id)}
                 previewCollapsed={previewCollapsed(m.id)}
                 hidePreviews={hidePreviews}
                 onSelect={(anchor) => onSelect(m, anchor)}
+                onJumpTo={onJumpTo}
                 onToggleImages={() => onToggleImages(m.id)}
                 onTogglePreview={() => onTogglePreview(m.id)}
                 onRemovePreview={m.username === username ? () => onRemovePreview(m) : undefined}
@@ -222,12 +229,14 @@ function Row({
   username,
   mentioned,
   active,
+  highlighted,
   editing,
   editBody,
   collapsed,
   previewCollapsed,
   hidePreviews,
   onSelect,
+  onJumpTo,
   onToggleImages,
   onTogglePreview,
   onRemovePreview,
@@ -241,12 +250,14 @@ function Row({
   username: string;
   mentioned: boolean;
   active: boolean;
+  highlighted: boolean;
   editing: boolean;
   editBody: string;
   collapsed: boolean;
   previewCollapsed: boolean;
   hidePreviews: boolean;
   onSelect: (anchor: HTMLElement) => void;
+  onJumpTo?: (id: number) => void;
   onToggleImages: () => void;
   onTogglePreview: () => void;
   onRemovePreview?: () => void;
@@ -285,7 +296,10 @@ function Row({
   if (action) {
     return (
       <div className="flex items-baseline gap-2 px-3 py-1 text-sm italic md:px-4">
-        <span className="not-italic text-accent" style={{ color: userColor(m.username, "var(--accent)") }}>
+        <span
+          className="not-italic text-accent"
+          style={{ color: userColor(m.username, "var(--accent)") }}
+        >
           * {m.username}
         </span>
         <span className="min-w-0 flex-1">{action}</span>
@@ -298,19 +312,40 @@ function Row({
 
   return (
     <div
-      // Tapping anywhere in the row selects it. Skipped while text is being
-      // selected, and when the tap lands on a link or the actions button.
+      data-msg-id={m.id}
       onClick={(e) => {
         if (!window.getSelection()?.isCollapsed) return;
         if ((e.target as HTMLElement).closest("a,button,video")) return;
         onSelect(e.currentTarget);
       }}
       className={cn(
-        "group relative flex gap-2 px-3 py-0.5 md:px-4",
-        mentioned ? "bg-accent/10" : active && "bg-raised",
+        "group relative flex gap-2 px-3 py-0.5 transition-colors md:px-4",
+        mentioned ? "bg-accent/10" : (active || highlighted) && "bg-raised",
       )}
     >
       <div className="min-w-0 flex-1">
+        {m.replyTo && (
+          <div className="flex items-center gap-1.5 pb-0.5 text-xs text-faint">
+            <CornerDownRight size={12} className="shrink-0" />
+            {m.replyTo.deleted ? (
+              <span className="italic">original message deleted</span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onJumpTo?.(m.replyTo!.id)}
+                className="flex min-w-0 items-baseline gap-1.5 text-left hover:text-fg"
+              >
+                <span
+                  className="shrink-0 font-medium"
+                  style={{ color: userColor(m.replyTo.username ?? "", "var(--accent)") }}
+                >
+                  {m.replyTo.username}
+                </span>
+                <span className="min-w-0 truncate text-muted">{m.replyTo.body}</span>
+              </button>
+            )}
+          </div>
+        )}
         {!grouped && (
           <div className="flex items-baseline gap-2">
             <span

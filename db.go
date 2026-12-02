@@ -34,6 +34,8 @@ type Message struct {
 	Body      string              `json:"body"`
 	CreatedAt int64               `json:"createdAt"`
 	EditedAt  int64               `json:"editedAt,omitempty"`
+	ReplyToID int64               `json:"replyToId,omitempty"`
+	ReplyTo   *ReplyRef           `json:"replyTo,omitempty"`
 	Reactions map[string][]string `json:"reactions,omitempty"`
 	Preview   *Preview            `json:"preview,omitempty"`
 }
@@ -85,12 +87,13 @@ CREATE TABLE IF NOT EXISTS channels (
 	permanent  INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS messages (
-	id         INTEGER PRIMARY KEY AUTOINCREMENT,
-	channel_id INTEGER NOT NULL,
-	user_id    INTEGER NOT NULL,
-	body       TEXT NOT NULL,
-	created_at INTEGER NOT NULL,
-	edited_at  INTEGER
+	id          INTEGER PRIMARY KEY AUTOINCREMENT,
+	channel_id  INTEGER NOT NULL,
+	user_id     INTEGER NOT NULL,
+	body        TEXT NOT NULL,
+	created_at  INTEGER NOT NULL,
+	edited_at   INTEGER,
+	reply_to_id INTEGER
 );
 CREATE TABLE IF NOT EXISTS reactions (
 	message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
@@ -134,6 +137,7 @@ func migrate(db *sql.DB) {
 	}
 	db.Exec(`ALTER TABLE messages ADD COLUMN edited_at INTEGER`)
 	db.Exec(`ALTER TABLE messages ADD COLUMN preview TEXT`)
+	db.Exec(`ALTER TABLE messages ADD COLUMN reply_to_id INTEGER`)
 	db.Exec(`ALTER TABLE channels ADD COLUMN permanent INTEGER NOT NULL DEFAULT 0`)
 	db.Exec(`UPDATE channels SET permanent = 1 WHERE name = 'general' AND type IN ('text', 'voice')`)
 	var n int

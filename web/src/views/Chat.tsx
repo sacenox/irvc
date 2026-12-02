@@ -127,6 +127,9 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
   const [collapsed, setCollapsed] = useState<Set<number>>(loadCollapsed);
   const [previewState, setPreviewState] = useState<Record<number, boolean>>(loadPreviewState);
   const [editing, setEditing] = useState<{ id: number; body: string; pane: boolean } | null>(null);
+  const [replyTo, setReplyTo] = useState<Message | null>(null);
+  const [highlightedId, setHighlightedId] = useState<number | null>(null);
+  const highlightTimer = useRef<number | null>(null);
   const [active, setActive] = useState<{
     message: Message;
     anchor: HTMLElement;
@@ -287,11 +290,23 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
               prev.some((m) => m.id === ev.message!.id) ? prev : [...prev, ev.message!],
             );
           else if (ev.type === "message_edit") {
-            setMessages((prev) => prev.map((m) => (m.id === ev.message!.id ? ev.message! : m)));
-            setPins((prev) => prev.map((m) => (m.id === ev.message!.id ? ev.message! : m)));
+            const edited = ev.message!;
+            const excerpt = edited.body.replace(/\s+/g, " ");
+            const patchReply = (m: Message): Message =>
+              m.id === edited.id
+                ? edited
+                : m.replyTo?.id === edited.id
+                  ? { ...m, replyTo: { ...m.replyTo, body: excerpt } }
+                  : m;
+            setMessages((prev) => prev.map(patchReply));
+            setPins((prev) => prev.map(patchReply));
           } else if (ev.type === "message_delete") {
-            setMessages((prev) => prev.filter((m) => m.id !== ev.message!.id));
-            setPins((prev) => prev.filter((m) => m.id !== ev.message!.id));
+            const deletedId = ev.message!.id;
+            const markDeletedReply = (m: Message): Message =>
+              m.replyTo?.id === deletedId ? { ...m, replyTo: { id: deletedId, deleted: true } } : m;
+            setMessages((prev) => prev.filter((m) => m.id !== deletedId).map(markDeletedReply));
+            setPins((prev) => prev.filter((m) => m.id !== deletedId).map(markDeletedReply));
+            setReplyTo((r) => (r?.id === deletedId ? null : r));
           }
         }
       }
@@ -395,6 +410,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
   useEffect(() => {
     selectedId.current = selected?.id ?? null;
     setEditing(null);
+    setReplyTo(null);
     setActive(null);
   }, [selected]);
 
@@ -566,6 +582,23 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
       m,
       pins.some((p) => p.id === m.id),
     );
+  }
+
+  function jumpToMessage(id: number) {
+    const el = document.querySelector<HTMLElement>(`[data-msg-id="${id}"]`);
+    if (!el) {
+      toast("older message not loaded");
+      return;
+    }
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    setHighlightedId(id);
+    if (highlightTimer.current !== null) clearTimeout(highlightTimer.current);
+    highlightTimer.current = window.setTimeout(() => setHighlightedId(null), 1200);
+  }
+
+  function startReply(m: Message) {
+    setReplyTo(m);
+    setActive(null);
   }
 
   function startEdit(m: Message, pane: boolean) {
@@ -844,7 +877,9 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
                   onRemovePreview={removePreview}
                   editing={editing?.pane ? null : editing}
                   activeId={active?.message.id ?? null}
+                  highlightedId={highlightedId}
                   onSelect={(m, anchor) => openActions(m, anchor, false)}
+                  onJumpTo={jumpToMessage}
                   onLoadOlder={loadOlder}
                   onToggleImages={toggleImages}
                   onEditBody={(body) => setEditing((e) => (e ? { ...e, body } : e))}
@@ -865,6 +900,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
                     own={active.message.username === user.username}
                     pinned={pins.some((p) => p.id === active.message.id)}
                     onReact={(r) => react(active.message, r)}
+                    onReply={() => startReply(active.message)}
                     onPin={() => togglePin(active.message)}
                     onEdit={() => startEdit(active.message, active.pane)}
                     onDelete={() => deleteMessage(active.message)}
@@ -875,6 +911,8 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
                 <Composer
                   channel={shown}
                   users={users}
+                  replyTo={replyTo}
+                  onCancelReply={() => setReplyTo(null)}
                   onEditLast={startEditLast}
                   onTyping={sendTyping}
                   onCollapse={collapseAll}

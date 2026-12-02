@@ -402,6 +402,7 @@ func (s *Server) handleMessages(c *gin.Context) {
 		messages[i], messages[j] = messages[j], messages[i]
 	}
 	s.attachReactions(messages)
+	s.attachReplyRefs(messages)
 	c.JSON(http.StatusOK, gin.H{"messages": messages, "hasMore": hasMore})
 }
 
@@ -436,6 +437,7 @@ func (s *Server) handlePins(c *gin.Context) {
 		return
 	}
 	s.attachReactions(messages)
+	s.attachReplyRefs(messages)
 	c.JSON(http.StatusOK, messages)
 }
 
@@ -504,18 +506,15 @@ func (s *Server) handleUnpinMessage(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
-// messageSelect is the column list every message read shares, in the order
-// scanMessages expects.
 const messageSelect = `SELECT m.id, m.channel_id, m.user_id, u.username, m.body, m.created_at,
-	COALESCE(m.edited_at, 0), m.preview`
+	COALESCE(m.edited_at, 0), m.preview, COALESCE(m.reply_to_id, 0)`
 
-// scanMessages drains message rows, keeping the query's order.
 func scanMessages(rows *sql.Rows) ([]Message, error) {
 	messages := []Message{}
 	for rows.Next() {
 		var m Message
 		var preview sql.NullString
-		if err := rows.Scan(&m.ID, &m.ChannelID, &m.UserID, &m.Username, &m.Body, &m.CreatedAt, &m.EditedAt, &preview); err != nil {
+		if err := rows.Scan(&m.ID, &m.ChannelID, &m.UserID, &m.Username, &m.Body, &m.CreatedAt, &m.EditedAt, &preview, &m.ReplyToID); err != nil {
 			return nil, err
 		}
 		m.Preview = decodePreview(preview.String)
@@ -584,7 +583,8 @@ func (s *Server) messageReactions(msgID int64) map[string][]string {
 }
 
 type sendMessageRequest struct {
-	Body string `json:"body"`
+	Body      string `json:"body"`
+	ReplyToID int64  `json:"replyToId,omitempty"`
 }
 
 // checkBody rejects empty bodies and ones over the size cap, replying with the
@@ -622,17 +622,34 @@ func (s *Server) handleSendMessage(c *gin.Context) {
 	if !s.checkTextOrDM(c, channelID, user.ID) {
 		return
 	}
+	var replyToArg any
+	if req.ReplyToID > 0 {
+		if !s.validateReplyTarget(channelID, req.ReplyToID) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "reply target not found in channel"})
+			return
+		}
+		replyToArg = req.ReplyToID
+	}
 	now := time.Now().Unix()
 	res, err := s.db.Exec(
-		`INSERT INTO messages (channel_id, user_id, body, created_at) VALUES (?, ?, ?, ?)`,
-		channelID, user.ID, body, now,
+		`INSERT INTO messages (channel_id, user_id, body, created_at, reply_to_id) VALUES (?, ?, ?, ?, ?)`,
+		channelID, user.ID, body, now, replyToArg,
 	)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
 	}
 	id, _ := res.LastInsertId()
-	msg := Message{ID: id, ChannelID: channelID, UserID: user.ID, Username: user.Username, Body: body, CreatedAt: now}
+	msg := Message{
+		ID:        id,
+		ChannelID: channelID,
+		UserID:    user.ID,
+		Username:  user.Username,
+		Body:      body,
+		CreatedAt: now,
+		ReplyToID: req.ReplyToID,
+		ReplyTo:   s.loadReplyRef(req.ReplyToID),
+	}
 	if err := s.recordMentions(msg); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
@@ -666,9 +683,9 @@ func (s *Server) handleEditMessage(c *gin.Context) {
 	err = s.db.QueryRow(
 		`UPDATE messages SET body = ?, edited_at = ?
 		 WHERE id = ? AND user_id = ?
-		 RETURNING id, channel_id, user_id, body, created_at, edited_at`,
+		 RETURNING id, channel_id, user_id, body, created_at, edited_at, COALESCE(reply_to_id, 0)`,
 		body, now, msgID, user.ID,
-	).Scan(&m.ID, &m.ChannelID, &m.UserID, &m.Body, &m.CreatedAt, &m.EditedAt)
+	).Scan(&m.ID, &m.ChannelID, &m.UserID, &m.Body, &m.CreatedAt, &m.EditedAt, &m.ReplyToID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			c.JSON(http.StatusNotFound, gin.H{"error": "message not found"})
@@ -682,6 +699,7 @@ func (s *Server) handleEditMessage(c *gin.Context) {
 		return
 	}
 	m.Username = user.Username
+	m.ReplyTo = s.loadReplyRef(m.ReplyToID)
 	m.Reactions = s.messageReactions(m.ID)
 	m.Preview = s.messagePreview(m.ID)
 	s.notifyChannel(m.ChannelID, event{Type: "message_edit", Message: &m})
@@ -713,10 +731,10 @@ func (s *Server) handleToggleReaction(c *gin.Context) {
 	}
 	var m Message
 	err = s.db.QueryRow(
-		`SELECT m.id, m.channel_id, m.user_id, u.username, m.body, m.created_at, COALESCE(m.edited_at, 0)
+		`SELECT m.id, m.channel_id, m.user_id, u.username, m.body, m.created_at, COALESCE(m.edited_at, 0), COALESCE(m.reply_to_id, 0)
 		 FROM messages m JOIN users u ON u.id = m.user_id WHERE m.id = ?`,
 		msgID,
-	).Scan(&m.ID, &m.ChannelID, &m.UserID, &m.Username, &m.Body, &m.CreatedAt, &m.EditedAt)
+	).Scan(&m.ID, &m.ChannelID, &m.UserID, &m.Username, &m.Body, &m.CreatedAt, &m.EditedAt, &m.ReplyToID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			c.JSON(http.StatusNotFound, gin.H{"error": "message not found"})
@@ -746,6 +764,7 @@ func (s *Server) handleToggleReaction(c *gin.Context) {
 			return
 		}
 	}
+	m.ReplyTo = s.loadReplyRef(m.ReplyToID)
 	m.Reactions = s.messageReactions(m.ID)
 	m.Preview = s.messagePreview(m.ID)
 	s.notifyChannel(m.ChannelID, event{Type: "message_edit", Message: &m})

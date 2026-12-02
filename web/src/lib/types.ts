@@ -31,6 +31,13 @@ export interface Preview {
   site?: string;
 }
 
+export interface ReplyRef {
+  id: number;
+  username?: string;
+  body?: string;
+  deleted?: boolean;
+}
+
 export interface Message {
   id: number;
   channelId: number;
@@ -39,6 +46,8 @@ export interface Message {
   body: string;
   createdAt: number;
   editedAt?: number;
+  replyToId?: number;
+  replyTo?: ReplyRef;
   reactions?: Partial<Record<Reaction, string[]>>;
   preview?: Preview;
 }
