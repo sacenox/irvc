@@ -10,14 +10,15 @@ import {
 } from "lucide-react";
 import { cn } from "cn";
 import { IconButton, TextArea } from "@/ui";
+import { useEmojis } from "../lib/emoji";
 import { groupMentions } from "../lib/mentions";
-import type { GroupMention, Message, Reaction } from "../lib/types";
+import type { BuiltInReaction, GroupMention, Message, Reaction } from "../lib/types";
 import { Time, dayKey, formatDay } from "../lib/time";
 import LinkPreview from "./LinkPreview";
 import Markdown from "./Markdown";
 import { userColor } from "../lib/scheme";
 
-export const reactions: { key: Reaction; label: string; Icon: typeof ThumbsUp }[] = [
+export const reactions: { key: BuiltInReaction; label: string; Icon: typeof ThumbsUp }[] = [
   { key: "+1", label: "+1", Icon: ThumbsUp },
   { key: "-1", label: "-1", Icon: ThumbsDown },
   { key: "heart", label: "like", Icon: Heart },
@@ -279,6 +280,7 @@ function Row({
   onCancelEdit: () => void;
 }) {
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const { byName: customEmojis, showCustom } = useEmojis();
 
   useEffect(() => {
     const el = textarea.current;
@@ -414,16 +416,26 @@ function Row({
         {chips.length > 0 && (
           <div className="flex flex-wrap gap-1 pt-1 pl-5 md:pl-8">
             {chips.map(([key, who]) => {
-              const Icon = reactions.find((r) => r.key === key)!.Icon;
+              const builtIn = reactions.find((r) => r.key === key);
+              const customName =
+                key.startsWith(":") && key.endsWith(":") && key.length > 2 ? key.slice(1, -1) : "";
+              const customEmoji =
+                customName && showCustom ? customEmojis.get(customName) : undefined;
               return (
                 <button
                   key={key}
                   type="button"
-                  title={who.join(", ")}
+                  title={`${key} — ${who.join(", ")}`}
                   onClick={(e) => onSelect(e.currentTarget)}
                   className={cn("chip", who.includes(username) && "chip-active")}
                 >
-                  <Icon className="size-3" />
+                  {builtIn ? (
+                    <builtIn.Icon className="size-3" />
+                  ) : customEmoji ? (
+                    <img src={customEmoji.url} alt={key} className="size-3.5 object-contain" />
+                  ) : (
+                    <span className="leading-none">{key}</span>
+                  )}
                   {who.length}
                 </button>
               );
@@ -455,6 +467,6 @@ function Row({
   );
 }
 
-function chipsOf(reactions?: Partial<Record<Reaction, string[]>>) {
+function chipsOf(reactions?: Record<string, string[]>) {
   return Object.entries(reactions ?? {}) as [Reaction, string[]][];
 }

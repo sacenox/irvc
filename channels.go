@@ -742,7 +742,7 @@ func (s *Server) handleToggleReaction(c *gin.Context) {
 		return
 	}
 	var req reactionRequest
-	if err := c.ShouldBindJSON(&req); err != nil || !validReactions[req.Reaction] {
+	if err := c.ShouldBindJSON(&req); err != nil || !s.isValidReaction(req.Reaction) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid reaction"})
 		return
 	}

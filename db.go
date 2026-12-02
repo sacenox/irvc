@@ -129,6 +129,12 @@ CREATE TABLE IF NOT EXISTS mentions (
 	kind       TEXT NOT NULL,
 	PRIMARY KEY (message_id, user_id)
 );
+CREATE TABLE IF NOT EXISTS emojis (
+	name       TEXT PRIMARY KEY,
+	media_name TEXT NOT NULL,
+	created_by INTEGER,
+	created_at INTEGER NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_mentions_user ON mentions(user_id, message_id);
 CREATE INDEX IF NOT EXISTS idx_messages_channel ON messages(channel_id, id);
 CREATE INDEX IF NOT EXISTS idx_pins_channel ON pins(channel_id, message_id);

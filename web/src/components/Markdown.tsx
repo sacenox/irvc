@@ -3,6 +3,7 @@ import ReactMarkdown from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 import { ChevronDown, ChevronRight } from "lucide-react";
+import { replaceShortcodes, useEmojis } from "../lib/emoji";
 import { attachmentNames, isVideo } from "../lib/media";
 
 const Collapsed = createContext(false);
@@ -27,7 +28,18 @@ function Media({ src, alt }: { src?: string; alt?: string }) {
     return () => window.removeEventListener("keydown", onKey, true);
   }, [open]);
   if (!src) return alt ? <span>{alt}</span> : null;
-  if (collapsed) return null; // names are shown in the header row instead
+  if (src.endsWith("#emoji")) {
+    return (
+      <img
+        src={src.slice(0, -6)}
+        alt={alt ?? ""}
+        title={alt ?? ""}
+        loading="lazy"
+        className="mx-[0.05em] inline-block h-[1.35em] w-auto align-[-0.2em]"
+      />
+    );
+  }
+  if (collapsed) return null;
   if (isVideo(src)) {
     // preload=metadata with the #t=0.1 fragment asks the browser for the first
     // frame as a thumbnail, so no poster and no full download are needed.
@@ -95,8 +107,10 @@ export default function Markdown({
   collapsed: boolean;
   onToggle: () => void;
 }) {
+  const { byName, showCustom } = useEmojis();
   const names = attachmentNames(text);
   const count = names.length;
+  const rendered = replaceShortcodes(text, byName, showCustom);
   return (
     <Fallback text={text}>
       {count > 0 && (
@@ -123,7 +137,7 @@ export default function Markdown({
       )}
       <Collapsed.Provider value={collapsed}>
         <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]} components={components}>
-          {text}
+          {rendered}
         </ReactMarkdown>
       </Collapsed.Provider>
     </Fallback>

@@ -6,14 +6,16 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
-import { CornerDownRight, ImagePlus, SendHorizontal, Smile, X } from "lucide-react";
+import { CornerDownRight, Film, ImagePlus, SendHorizontal, Smile, X } from "lucide-react";
 import { cn } from "cn";
 import { Button, IconButton } from "@/ui";
 import { api, gifs, upload } from "../lib/api";
+import { searchEmojis, useEmojis, type EmojiItem } from "../lib/emoji";
 import { groupMentions } from "../lib/mentions";
 import { userColor } from "../lib/scheme";
 import { toast } from "../lib/toast";
 import type { Channel, Gif, Message, UserSummary } from "../lib/types";
+import EmojiPicker from "./EmojiPicker";
 
 const maxInputHeight = 200;
 const maxSuggestions = 8;
@@ -39,10 +41,17 @@ export default function Composer({
   onCollapse: () => void;
   onTyping: () => void;
 }) {
+  const { custom: customEmojis, showCustom, autocomplete: emojiAutocomplete } = useEmojis();
   const [body, setBody] = useState("");
   const [mention, setMention] = useState<{ query: string; start: number; index: number } | null>(
     null,
   );
+  const [emojiMenu, setEmojiMenu] = useState<{
+    query: string;
+    start: number;
+    index: number;
+  } | null>(null);
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [picker, setPicker] = useState<{ gifs: Gif[]; query: string } | null>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const file = useRef<HTMLInputElement>(null);
@@ -72,14 +81,48 @@ export default function Composer({
     return [...new Set([...names, ...matching(groupMentions)])];
   }
 
-  // detectMention looks for an "@partial" token ending at the caret.
-  function detectMention(value: string, caret: number) {
-    const query = /(?:^|\s)@([\w-]*)$/.exec(value.slice(0, caret))?.[1];
-    setMention(
-      query !== undefined && suggest(query).length > 0
-        ? { query, start: caret - query.length, index: 0 }
+  function suggestEmojis(query: string) {
+    return searchEmojis(query, customEmojis, showCustom, maxSuggestions);
+  }
+
+  function detectCompletions(value: string, caret: number) {
+    const before = value.slice(0, caret);
+    const mentionQuery = /(?:^|\s)@([\w-]*)$/.exec(before)?.[1];
+    if (mentionQuery !== undefined && suggest(mentionQuery).length > 0) {
+      setMention({ query: mentionQuery, start: caret - mentionQuery.length, index: 0 });
+      setEmojiMenu(null);
+      return;
+    }
+    setMention(null);
+    if (!emojiAutocomplete) {
+      setEmojiMenu(null);
+      return;
+    }
+    const emojiQuery = /(?:^|\s):([a-z0-9_+-]{1,32})$/i.exec(before)?.[1];
+    setEmojiMenu(
+      emojiQuery !== undefined && suggestEmojis(emojiQuery).length > 0
+        ? { query: emojiQuery, start: caret - emojiQuery.length - 1, index: 0 }
         : null,
     );
+  }
+
+  function chooseEmoji(item: EmojiItem) {
+    const el = textarea.current;
+    const token = item.kind === "custom" ? `:${item.name}:` : item.char;
+    if (!el || !emojiMenu) {
+      insert(token + " ");
+      setShowEmojiPicker(false);
+      textarea.current?.focus();
+      return;
+    }
+    const caret = el.selectionStart ?? body.length;
+    setBody(body.slice(0, emojiMenu.start) + token + " " + body.slice(caret));
+    setEmojiMenu(null);
+    const pos = emojiMenu.start + token.length + 1;
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(pos, pos);
+    });
   }
 
   function chooseMention(name: string) {
@@ -139,6 +182,8 @@ export default function Composer({
     const target = replyTo;
     setBody("");
     setMention(null);
+    setEmojiMenu(null);
+    setShowEmojiPicker(false);
     if (text === "/collapse") return onCollapse();
     const gif = /^\/gif(?:\s+(.*))?$/.exec(text);
     if (gif) return void openGifs(gif[1]?.trim() ?? "");
@@ -170,6 +215,23 @@ export default function Composer({
           setMention({ ...mention, index: (mention.index - 1 + matches.length) % matches.length });
         else if (e.key === "Escape") setMention(null);
         else chooseMention(matches[mention.index]);
+        return;
+      }
+    }
+    const emojiMatches = emojiMenu ? suggestEmojis(emojiMenu.query) : [];
+    if (emojiMenu && emojiMatches.length > 0) {
+      const keys = ["ArrowDown", "ArrowUp", "Enter", "Tab", "Escape"];
+      if (keys.includes(e.key)) {
+        e.preventDefault();
+        if (e.key === "ArrowDown")
+          setEmojiMenu({ ...emojiMenu, index: (emojiMenu.index + 1) % emojiMatches.length });
+        else if (e.key === "ArrowUp")
+          setEmojiMenu({
+            ...emojiMenu,
+            index: (emojiMenu.index - 1 + emojiMatches.length) % emojiMatches.length,
+          });
+        else if (e.key === "Escape") setEmojiMenu(null);
+        else chooseEmoji(emojiMatches[emojiMenu.index]);
         return;
       }
     }
@@ -226,6 +288,41 @@ export default function Composer({
           onPick={pickGif}
           onClose={() => setPicker(null)}
         />
+      )}
+      {showEmojiPicker && (
+        <EmojiPicker
+          className="absolute bottom-full left-2 z-40 mb-1 md:left-3"
+          onPick={(item) => {
+            const token = item.kind === "custom" ? `:${item.name}:` : item.char;
+            insert(token + " ");
+            setShowEmojiPicker(false);
+            textarea.current?.focus();
+          }}
+          onClose={() => setShowEmojiPicker(false)}
+        />
+      )}
+      {emojiMenu && suggestEmojis(emojiMenu.query).length > 0 && (
+        <div className="absolute bottom-full left-2 z-40 mb-1 w-64 overflow-hidden rounded-lg border border-line bg-raised py-1 shadow-xl md:left-3">
+          {suggestEmojis(emojiMenu.query).map((item, i) => (
+            <button
+              key={`${item.kind}:${item.name}`}
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => chooseEmoji(item)}
+              className={cn(
+                "menu-item flex items-center gap-2",
+                i === emojiMenu.index && "bg-surface",
+              )}
+            >
+              {item.kind === "custom" ? (
+                <img src={item.url} alt={`:${item.name}:`} className="size-4 object-contain" />
+              ) : (
+                <span className="w-4 text-center leading-none">{item.char}</span>
+              )}
+              <span className="truncate">:{item.name}:</span>
+            </button>
+          ))}
+        </div>
       )}
       {mention && suggest(mention.query).length > 0 && (
         <div className="absolute bottom-full left-2 z-40 mb-1 w-56 overflow-hidden rounded-lg border border-line bg-raised py-1 shadow-xl md:left-3">
@@ -291,8 +388,31 @@ export default function Composer({
         >
           <ImagePlus />
         </IconButton>
-        <IconButton label="gif picker" size="sm" className="mb-0.5" onClick={() => openGifs("")}>
+        <IconButton
+          label="emoji picker"
+          size="sm"
+          className="mb-0.5"
+          onClick={() => {
+            setPicker(null);
+            setMention(null);
+            setEmojiMenu(null);
+            setShowEmojiPicker((v) => !v);
+          }}
+        >
           <Smile />
+        </IconButton>
+        <IconButton
+          label="gif picker"
+          size="sm"
+          className="mb-0.5"
+          onClick={() => {
+            setShowEmojiPicker(false);
+            setMention(null);
+            setEmojiMenu(null);
+            openGifs("");
+          }}
+        >
+          <Film />
         </IconButton>
         <textarea
           ref={textarea}
@@ -305,7 +425,7 @@ export default function Composer({
           onChange={(e) => {
             setBody(e.target.value);
             if (e.target.value.trim()) onTyping();
-            detectMention(e.target.value, e.target.selectionStart ?? e.target.value.length);
+            detectCompletions(e.target.value, e.target.selectionStart ?? e.target.value.length);
           }}
           onKeyDown={onKeyDown}
           onPaste={onPaste}
