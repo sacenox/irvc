@@ -148,6 +148,7 @@ func runServer(cfg *Config, db *sql.DB) {
 	authed.DELETE("/channels/:id/members", s.handleLeaveGroup)
 	authed.GET("/channels/:id/messages", s.handleMessages)
 	authed.POST("/channels/:id/messages", s.handleSendMessage)
+	authed.GET("/messages/:id/thread", s.handleThread)
 	authed.POST("/channels/:id/read", s.handleMarkRead)
 	authed.GET("/channels/:id/pins", s.handlePins)
 	authed.GET("/mentions", s.handleMentions)

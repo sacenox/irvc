@@ -20,12 +20,16 @@ const maxSuggestions = 8;
 export default function Composer({
   channel,
   users,
+  threadRootId,
+  placeholder,
   onEditLast,
   onCollapse,
   onTyping,
 }: {
   channel: Channel;
   users: UserSummary[];
+  threadRootId?: number;
+  placeholder?: string;
   onEditLast: () => void;
   onCollapse: () => void;
   onTyping: () => void;
@@ -86,7 +90,9 @@ export default function Composer({
   // browser-playable video. The name check catches files the browser gave no
   // type, so the server can refuse them out loud instead of them vanishing.
   const media = (f: File) =>
-    f.type.startsWith("image/") || f.type.startsWith("video/") || /\.(png|jpe?g|gif|webp|mp4|webm)$/i.test(f.name);
+    f.type.startsWith("image/") ||
+    f.type.startsWith("video/") ||
+    /\.(png|jpe?g|gif|webp|mp4|webm)$/i.test(f.name);
 
   async function attach(files: File[]) {
     const failed: string[] = [];
@@ -129,7 +135,7 @@ export default function Composer({
     try {
       await api(`/channels/${channel.id}/messages`, {
         method: "POST",
-        body: JSON.stringify({ body: text }),
+        body: JSON.stringify(threadRootId ? { body: text, threadRootId } : { body: text }),
       });
     } catch (e) {
       setBody(text);
@@ -174,6 +180,7 @@ export default function Composer({
   const attachRef = useRef(attach);
   attachRef.current = attach;
   useEffect(() => {
+    if (threadRootId) return;
     const files = (e: DragEvent) => e.dataTransfer?.types.includes("Files") ?? false;
     const onDragOver = (e: DragEvent) => {
       if (files(e)) e.preventDefault();
@@ -189,7 +196,7 @@ export default function Composer({
       window.removeEventListener("dragover", onDragOver);
       window.removeEventListener("drop", onDrop);
     };
-  }, []);
+  }, [threadRootId]);
 
   return (
     <div className="relative shrink-0 px-2 pt-1 pb-2 md:px-3 md:pb-3">
@@ -249,7 +256,10 @@ export default function Composer({
         <textarea
           ref={textarea}
           rows={1}
-          placeholder={`message ${{ text: "#", voice: "", dm: "@", group: "" }[channel.type]}${channel.name}`}
+          placeholder={
+            placeholder ??
+            `message ${{ text: "#", voice: "", dm: "@", group: "" }[channel.type]}${channel.name}`
+          }
           value={body}
           onChange={(e) => {
             setBody(e.target.value);

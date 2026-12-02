@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef } from "react";
-import { Heart, Laugh, MoreHorizontal, ThumbsDown, ThumbsUp } from "lucide-react";
+import { Heart, Laugh, MessageSquare, MoreHorizontal, ThumbsDown, ThumbsUp } from "lucide-react";
 import { cn } from "cn";
 import { IconButton, TextArea } from "@/ui";
 import { groupMentions } from "../lib/mentions";
@@ -46,6 +46,7 @@ export default function MessageList({
   editing,
   activeId,
   onSelect,
+  onOpenThread,
   onLoadOlder,
   onToggleImages,
   onTogglePreview,
@@ -65,6 +66,7 @@ export default function MessageList({
   editing: { id: number; body: string } | null;
   activeId: number | null;
   onSelect: (msg: Message, anchor: HTMLElement) => void;
+  onOpenThread?: (msg: Message) => void;
   onLoadOlder: () => void;
   onToggleImages: (id: number) => void;
   onTogglePreview: (id: number) => void;
@@ -190,6 +192,7 @@ export default function MessageList({
                 previewCollapsed={previewCollapsed(m.id)}
                 hidePreviews={hidePreviews}
                 onSelect={(anchor) => onSelect(m, anchor)}
+                onOpenThread={onOpenThread ? () => onOpenThread(m) : undefined}
                 onToggleImages={() => onToggleImages(m.id)}
                 onTogglePreview={() => onTogglePreview(m.id)}
                 onRemovePreview={m.username === username ? () => onRemovePreview(m) : undefined}
@@ -228,6 +231,7 @@ function Row({
   previewCollapsed,
   hidePreviews,
   onSelect,
+  onOpenThread,
   onToggleImages,
   onTogglePreview,
   onRemovePreview,
@@ -247,6 +251,7 @@ function Row({
   previewCollapsed: boolean;
   hidePreviews: boolean;
   onSelect: (anchor: HTMLElement) => void;
+  onOpenThread?: () => void;
   onToggleImages: () => void;
   onTogglePreview: () => void;
   onRemovePreview?: () => void;
@@ -285,7 +290,10 @@ function Row({
   if (action) {
     return (
       <div className="flex items-baseline gap-2 px-3 py-1 text-sm italic md:px-4">
-        <span className="not-italic text-accent" style={{ color: userColor(m.username, "var(--accent)") }}>
+        <span
+          className="not-italic text-accent"
+          style={{ color: userColor(m.username, "var(--accent)") }}
+        >
           * {m.username}
         </span>
         <span className="min-w-0 flex-1">{action}</span>
@@ -298,8 +306,7 @@ function Row({
 
   return (
     <div
-      // Tapping anywhere in the row selects it. Skipped while text is being
-      // selected, and when the tap lands on a link or the actions button.
+      data-msg-id={m.id}
       onClick={(e) => {
         if (!window.getSelection()?.isCollapsed) return;
         if ((e.target as HTMLElement).closest("a,button,video")) return;
@@ -380,6 +387,26 @@ function Row({
                 </button>
               );
             })}
+          </div>
+        )}
+        {onOpenThread && (m.threadCount ?? 0) > 0 && (
+          <div className="pt-1 pl-5 md:pl-8">
+            <button
+              type="button"
+              onClick={onOpenThread}
+              className="inline-flex max-w-full items-center gap-1.5 rounded px-1.5 py-0.5 -ml-1.5 text-xs transition-colors hover:bg-raised"
+            >
+              <MessageSquare size={13} className="shrink-0 text-accent" />
+              <span className="shrink-0 font-medium text-accent">
+                {m.threadCount} {m.threadCount === 1 ? "reply" : "replies"}
+              </span>
+              {m.threadUsers && m.threadUsers.length > 0 && (
+                <span className="truncate text-muted">{m.threadUsers.join(", ")}</span>
+              )}
+              {!!m.threadLastAt && (
+                <Time ts={m.threadLastAt} className="shrink-0 text-[0.7rem] text-faint" />
+              )}
+            </button>
           </div>
         )}
       </div>
