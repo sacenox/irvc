@@ -100,6 +100,9 @@ func (s *Server) setSession(c *gin.Context, userID int64) error {
 }
 
 func (s *Server) currentUser(c *gin.Context) (User, bool) {
+	if auth := c.GetHeader("Authorization"); auth != "" {
+		return s.bearerUser(auth)
+	}
 	cookie, err := c.Cookie(cookieName)
 	if err != nil {
 		return User{}, false
