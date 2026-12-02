@@ -23,10 +23,20 @@ func replyExcerpt(body string) string {
 	return collapsed
 }
 
-func (s *Server) validateReplyTarget(channelID, replyToID int64) bool {
+func (s *Server) validateReplyTarget(channelID, threadRootID, replyToID int64) bool {
 	var targetChannel int64
-	err := s.db.QueryRow(`SELECT channel_id FROM messages WHERE id = ?`, replyToID).Scan(&targetChannel)
-	return err == nil && targetChannel == channelID
+	var targetRoot sql.NullInt64
+	err := s.db.QueryRow(
+		`SELECT channel_id, thread_root_id FROM messages WHERE id = ?`,
+		replyToID,
+	).Scan(&targetChannel, &targetRoot)
+	if err != nil || targetChannel != channelID {
+		return false
+	}
+	if threadRootID == 0 {
+		return !targetRoot.Valid
+	}
+	return replyToID == threadRootID || (targetRoot.Valid && targetRoot.Int64 == threadRootID)
 }
 
 func (s *Server) loadReplyRef(replyToID int64) *ReplyRef {

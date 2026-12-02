@@ -1,5 +1,13 @@
 import { Fragment, useEffect, useLayoutEffect, useRef } from "react";
-import { CornerDownRight, Heart, Laugh, MoreHorizontal, ThumbsDown, ThumbsUp } from "lucide-react";
+import {
+  CornerDownRight,
+  Heart,
+  Laugh,
+  MessageSquare,
+  MoreHorizontal,
+  ThumbsDown,
+  ThumbsUp,
+} from "lucide-react";
 import { cn } from "cn";
 import { IconButton, TextArea } from "@/ui";
 import { groupMentions } from "../lib/mentions";
@@ -48,6 +56,7 @@ export default function MessageList({
   highlightedId,
   onSelect,
   onJumpTo,
+  onOpenThread,
   onLoadOlder,
   onToggleImages,
   onTogglePreview,
@@ -69,6 +78,7 @@ export default function MessageList({
   highlightedId?: number | null;
   onSelect: (msg: Message, anchor: HTMLElement) => void;
   onJumpTo?: (id: number) => void;
+  onOpenThread?: (msg: Message) => void;
   onLoadOlder: () => void;
   onToggleImages: (id: number) => void;
   onTogglePreview: (id: number) => void;
@@ -197,6 +207,7 @@ export default function MessageList({
                 hidePreviews={hidePreviews}
                 onSelect={(anchor) => onSelect(m, anchor)}
                 onJumpTo={onJumpTo}
+                onOpenThread={onOpenThread ? () => onOpenThread(m) : undefined}
                 onToggleImages={() => onToggleImages(m.id)}
                 onTogglePreview={() => onTogglePreview(m.id)}
                 onRemovePreview={m.username === username ? () => onRemovePreview(m) : undefined}
@@ -237,6 +248,7 @@ function Row({
   hidePreviews,
   onSelect,
   onJumpTo,
+  onOpenThread,
   onToggleImages,
   onTogglePreview,
   onRemovePreview,
@@ -258,6 +270,7 @@ function Row({
   hidePreviews: boolean;
   onSelect: (anchor: HTMLElement) => void;
   onJumpTo?: (id: number) => void;
+  onOpenThread?: () => void;
   onToggleImages: () => void;
   onTogglePreview: () => void;
   onRemovePreview?: () => void;
@@ -415,6 +428,26 @@ function Row({
                 </button>
               );
             })}
+          </div>
+        )}
+        {onOpenThread && (m.threadCount ?? 0) > 0 && (
+          <div className="pt-1 pl-5 md:pl-8">
+            <button
+              type="button"
+              onClick={onOpenThread}
+              className="inline-flex max-w-full items-center gap-1.5 rounded px-1.5 py-0.5 -ml-1.5 text-xs transition-colors hover:bg-raised"
+            >
+              <MessageSquare size={13} className="shrink-0 text-accent" />
+              <span className="shrink-0 font-medium text-accent">
+                {m.threadCount} {m.threadCount === 1 ? "reply" : "replies"}
+              </span>
+              {m.threadUsers && m.threadUsers.length > 0 && (
+                <span className="truncate text-muted">{m.threadUsers.join(", ")}</span>
+              )}
+              {!!m.threadLastAt && (
+                <Time ts={m.threadLastAt} className="shrink-0 text-[0.7rem] text-faint" />
+              )}
+            </button>
           </div>
         )}
       </div>

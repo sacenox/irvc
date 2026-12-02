@@ -109,7 +109,7 @@ func (s *Server) handleChannels(c *gin.Context) {
 	rows, err := s.db.Query(
 		`SELECT c.id, c.type, c.name, c.position, c.permanent,
 		        (SELECT COUNT(*) FROM messages m
-		         WHERE m.channel_id = c.id AND m.user_id != ?
+		         WHERE m.channel_id = c.id AND m.thread_root_id IS NULL AND m.user_id != ?
 		           AND m.id > COALESCE((SELECT r.last_read_message_id FROM read_state r
 		                                WHERE r.user_id = ? AND r.channel_id = c.id), 0))
 		 FROM channels c ORDER BY c.position, c.id`,
@@ -379,7 +379,7 @@ func (s *Server) handleMessages(c *gin.Context) {
 	rows, err := s.db.Query(
 		messageSelect+`
 		 FROM messages m JOIN users u ON u.id = m.user_id
-		 WHERE m.channel_id = ? AND m.id < ? ORDER BY m.id DESC LIMIT ?`,
+		 WHERE m.channel_id = ? AND m.thread_root_id IS NULL AND m.id < ? ORDER BY m.id DESC LIMIT ?`,
 		channelID, before, messagePage+1,
 	)
 	if err != nil {
@@ -403,6 +403,7 @@ func (s *Server) handleMessages(c *gin.Context) {
 	}
 	s.attachReactions(messages)
 	s.attachReplyRefs(messages)
+	s.attachThreadSummaries(messages)
 	c.JSON(http.StatusOK, gin.H{"messages": messages, "hasMore": hasMore})
 }
 
@@ -438,6 +439,7 @@ func (s *Server) handlePins(c *gin.Context) {
 	}
 	s.attachReactions(messages)
 	s.attachReplyRefs(messages)
+	s.attachThreadSummaries(messages)
 	c.JSON(http.StatusOK, messages)
 }
 
@@ -507,14 +509,14 @@ func (s *Server) handleUnpinMessage(c *gin.Context) {
 }
 
 const messageSelect = `SELECT m.id, m.channel_id, m.user_id, u.username, m.body, m.created_at,
-	COALESCE(m.edited_at, 0), m.preview, COALESCE(m.reply_to_id, 0)`
+	COALESCE(m.edited_at, 0), m.preview, COALESCE(m.reply_to_id, 0), COALESCE(m.thread_root_id, 0)`
 
 func scanMessages(rows *sql.Rows) ([]Message, error) {
 	messages := []Message{}
 	for rows.Next() {
 		var m Message
 		var preview sql.NullString
-		if err := rows.Scan(&m.ID, &m.ChannelID, &m.UserID, &m.Username, &m.Body, &m.CreatedAt, &m.EditedAt, &preview, &m.ReplyToID); err != nil {
+		if err := rows.Scan(&m.ID, &m.ChannelID, &m.UserID, &m.Username, &m.Body, &m.CreatedAt, &m.EditedAt, &preview, &m.ReplyToID, &m.ThreadRootID); err != nil {
 			return nil, err
 		}
 		m.Preview = decodePreview(preview.String)
@@ -583,8 +585,9 @@ func (s *Server) messageReactions(msgID int64) map[string][]string {
 }
 
 type sendMessageRequest struct {
-	Body      string `json:"body"`
-	ReplyToID int64  `json:"replyToId,omitempty"`
+	Body         string `json:"body"`
+	ReplyToID    int64  `json:"replyToId,omitempty"`
+	ThreadRootID int64  `json:"threadRootId,omitempty"`
 }
 
 // checkBody rejects empty bodies and ones over the size cap, replying with the
@@ -622,9 +625,17 @@ func (s *Server) handleSendMessage(c *gin.Context) {
 	if !s.checkTextOrDM(c, channelID, user.ID) {
 		return
 	}
+	var rootArg any
+	if req.ThreadRootID > 0 {
+		if !s.validateThreadRoot(channelID, req.ThreadRootID) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "thread root not found in channel"})
+			return
+		}
+		rootArg = req.ThreadRootID
+	}
 	var replyToArg any
 	if req.ReplyToID > 0 {
-		if !s.validateReplyTarget(channelID, req.ReplyToID) {
+		if !s.validateReplyTarget(channelID, req.ThreadRootID, req.ReplyToID) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "reply target not found in channel"})
 			return
 		}
@@ -632,8 +643,8 @@ func (s *Server) handleSendMessage(c *gin.Context) {
 	}
 	now := time.Now().Unix()
 	res, err := s.db.Exec(
-		`INSERT INTO messages (channel_id, user_id, body, created_at, reply_to_id) VALUES (?, ?, ?, ?, ?)`,
-		channelID, user.ID, body, now, replyToArg,
+		`INSERT INTO messages (channel_id, user_id, body, created_at, reply_to_id, thread_root_id) VALUES (?, ?, ?, ?, ?, ?)`,
+		channelID, user.ID, body, now, replyToArg, rootArg,
 	)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
@@ -641,14 +652,15 @@ func (s *Server) handleSendMessage(c *gin.Context) {
 	}
 	id, _ := res.LastInsertId()
 	msg := Message{
-		ID:        id,
-		ChannelID: channelID,
-		UserID:    user.ID,
-		Username:  user.Username,
-		Body:      body,
-		CreatedAt: now,
-		ReplyToID: req.ReplyToID,
-		ReplyTo:   s.loadReplyRef(req.ReplyToID),
+		ID:           id,
+		ChannelID:    channelID,
+		UserID:       user.ID,
+		Username:     user.Username,
+		Body:         body,
+		CreatedAt:    now,
+		ReplyToID:    req.ReplyToID,
+		ReplyTo:      s.loadReplyRef(req.ReplyToID),
+		ThreadRootID: req.ThreadRootID,
 	}
 	if err := s.recordMentions(msg); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
@@ -683,9 +695,9 @@ func (s *Server) handleEditMessage(c *gin.Context) {
 	err = s.db.QueryRow(
 		`UPDATE messages SET body = ?, edited_at = ?
 		 WHERE id = ? AND user_id = ?
-		 RETURNING id, channel_id, user_id, body, created_at, edited_at, COALESCE(reply_to_id, 0)`,
+		 RETURNING id, channel_id, user_id, body, created_at, edited_at, COALESCE(reply_to_id, 0), COALESCE(thread_root_id, 0)`,
 		body, now, msgID, user.ID,
-	).Scan(&m.ID, &m.ChannelID, &m.UserID, &m.Body, &m.CreatedAt, &m.EditedAt, &m.ReplyToID)
+	).Scan(&m.ID, &m.ChannelID, &m.UserID, &m.Body, &m.CreatedAt, &m.EditedAt, &m.ReplyToID, &m.ThreadRootID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			c.JSON(http.StatusNotFound, gin.H{"error": "message not found"})
@@ -702,6 +714,11 @@ func (s *Server) handleEditMessage(c *gin.Context) {
 	m.ReplyTo = s.loadReplyRef(m.ReplyToID)
 	m.Reactions = s.messageReactions(m.ID)
 	m.Preview = s.messagePreview(m.ID)
+	if m.ThreadRootID == 0 {
+		one := []Message{m}
+		s.attachThreadSummaries(one)
+		m = one[0]
+	}
 	s.notifyChannel(m.ChannelID, event{Type: "message_edit", Message: &m})
 	go s.refreshPreview(m.ID)
 	c.JSON(http.StatusOK, m)
@@ -731,10 +748,10 @@ func (s *Server) handleToggleReaction(c *gin.Context) {
 	}
 	var m Message
 	err = s.db.QueryRow(
-		`SELECT m.id, m.channel_id, m.user_id, u.username, m.body, m.created_at, COALESCE(m.edited_at, 0), COALESCE(m.reply_to_id, 0)
+		`SELECT m.id, m.channel_id, m.user_id, u.username, m.body, m.created_at, COALESCE(m.edited_at, 0), COALESCE(m.reply_to_id, 0), COALESCE(m.thread_root_id, 0)
 		 FROM messages m JOIN users u ON u.id = m.user_id WHERE m.id = ?`,
 		msgID,
-	).Scan(&m.ID, &m.ChannelID, &m.UserID, &m.Username, &m.Body, &m.CreatedAt, &m.EditedAt, &m.ReplyToID)
+	).Scan(&m.ID, &m.ChannelID, &m.UserID, &m.Username, &m.Body, &m.CreatedAt, &m.EditedAt, &m.ReplyToID, &m.ThreadRootID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			c.JSON(http.StatusNotFound, gin.H{"error": "message not found"})
@@ -767,6 +784,11 @@ func (s *Server) handleToggleReaction(c *gin.Context) {
 	m.ReplyTo = s.loadReplyRef(m.ReplyToID)
 	m.Reactions = s.messageReactions(m.ID)
 	m.Preview = s.messagePreview(m.ID)
+	if m.ThreadRootID == 0 {
+		one := []Message{m}
+		s.attachThreadSummaries(one)
+		m = one[0]
+	}
 	s.notifyChannel(m.ChannelID, event{Type: "message_edit", Message: &m})
 	c.JSON(http.StatusOK, m)
 }
@@ -786,16 +808,30 @@ func (s *Server) handleDeleteMessage(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
 	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+		return
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM messages WHERE thread_root_id = ?`, msgID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+		return
+	}
 	var m Message
-	err = s.db.QueryRow(
-		`DELETE FROM messages WHERE id = ? AND user_id = ? RETURNING id, channel_id`,
+	err = tx.QueryRow(
+		`DELETE FROM messages WHERE id = ? AND user_id = ? RETURNING id, channel_id, COALESCE(thread_root_id, 0)`,
 		msgID, user.ID,
-	).Scan(&m.ID, &m.ChannelID)
+	).Scan(&m.ID, &m.ChannelID, &m.ThreadRootID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			c.JSON(http.StatusNotFound, gin.H{"error": "message not found"})
 			return
 		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+		return
+	}
+	if err := tx.Commit(); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
 	}

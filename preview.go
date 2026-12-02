@@ -398,15 +398,20 @@ func (s *Server) broadcastMessage(msgID, channelID int64) {
 func (s *Server) loadMessage(msgID int64) (m Message, ok bool) {
 	var raw sql.NullString
 	err := s.db.QueryRow(
-		`SELECT m.id, m.channel_id, m.user_id, u.username, m.body, m.created_at, COALESCE(m.edited_at, 0), m.preview, COALESCE(m.reply_to_id, 0)
+		`SELECT m.id, m.channel_id, m.user_id, u.username, m.body, m.created_at, COALESCE(m.edited_at, 0), m.preview, COALESCE(m.reply_to_id, 0), COALESCE(m.thread_root_id, 0)
 		 FROM messages m JOIN users u ON u.id = m.user_id WHERE m.id = ?`, msgID,
-	).Scan(&m.ID, &m.ChannelID, &m.UserID, &m.Username, &m.Body, &m.CreatedAt, &m.EditedAt, &raw, &m.ReplyToID)
+	).Scan(&m.ID, &m.ChannelID, &m.UserID, &m.Username, &m.Body, &m.CreatedAt, &m.EditedAt, &raw, &m.ReplyToID, &m.ThreadRootID)
 	if err != nil {
 		return m, false
 	}
 	m.Preview = decodePreview(raw.String)
 	m.ReplyTo = s.loadReplyRef(m.ReplyToID)
 	m.Reactions = s.messageReactions(m.ID)
+	if m.ThreadRootID == 0 {
+		one := []Message{m}
+		s.attachThreadSummaries(one)
+		m = one[0]
+	}
 	return m, true
 }
 

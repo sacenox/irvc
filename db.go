@@ -27,17 +27,21 @@ type Channel struct {
 }
 
 type Message struct {
-	ID        int64               `json:"id"`
-	ChannelID int64               `json:"channelId"`
-	UserID    int64               `json:"userId"`
-	Username  string              `json:"username"`
-	Body      string              `json:"body"`
-	CreatedAt int64               `json:"createdAt"`
-	EditedAt  int64               `json:"editedAt,omitempty"`
-	ReplyToID int64               `json:"replyToId,omitempty"`
-	ReplyTo   *ReplyRef           `json:"replyTo,omitempty"`
-	Reactions map[string][]string `json:"reactions,omitempty"`
-	Preview   *Preview            `json:"preview,omitempty"`
+	ID           int64               `json:"id"`
+	ChannelID    int64               `json:"channelId"`
+	UserID       int64               `json:"userId"`
+	Username     string              `json:"username"`
+	Body         string              `json:"body"`
+	CreatedAt    int64               `json:"createdAt"`
+	EditedAt     int64               `json:"editedAt,omitempty"`
+	ReplyToID    int64               `json:"replyToId,omitempty"`
+	ReplyTo      *ReplyRef           `json:"replyTo,omitempty"`
+	ThreadRootID int64               `json:"threadRootId,omitempty"`
+	ThreadCount  int                 `json:"threadCount,omitempty"`
+	ThreadLastAt int64               `json:"threadLastAt,omitempty"`
+	ThreadUsers  []string            `json:"threadUsers,omitempty"`
+	Reactions    map[string][]string `json:"reactions,omitempty"`
+	Preview      *Preview            `json:"preview,omitempty"`
 }
 
 func OpenDB(path string) *sql.DB {
@@ -87,13 +91,14 @@ CREATE TABLE IF NOT EXISTS channels (
 	permanent  INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS messages (
-	id          INTEGER PRIMARY KEY AUTOINCREMENT,
-	channel_id  INTEGER NOT NULL,
-	user_id     INTEGER NOT NULL,
-	body        TEXT NOT NULL,
-	created_at  INTEGER NOT NULL,
-	edited_at   INTEGER,
-	reply_to_id INTEGER
+	id             INTEGER PRIMARY KEY AUTOINCREMENT,
+	channel_id     INTEGER NOT NULL,
+	user_id        INTEGER NOT NULL,
+	body           TEXT NOT NULL,
+	created_at     INTEGER NOT NULL,
+	edited_at      INTEGER,
+	reply_to_id    INTEGER,
+	thread_root_id INTEGER
 );
 CREATE TABLE IF NOT EXISTS reactions (
 	message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
@@ -138,6 +143,8 @@ func migrate(db *sql.DB) {
 	db.Exec(`ALTER TABLE messages ADD COLUMN edited_at INTEGER`)
 	db.Exec(`ALTER TABLE messages ADD COLUMN preview TEXT`)
 	db.Exec(`ALTER TABLE messages ADD COLUMN reply_to_id INTEGER`)
+	db.Exec(`ALTER TABLE messages ADD COLUMN thread_root_id INTEGER`)
+	db.Exec(`CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_root_id, id)`)
 	db.Exec(`ALTER TABLE channels ADD COLUMN permanent INTEGER NOT NULL DEFAULT 0`)
 	db.Exec(`UPDATE channels SET permanent = 1 WHERE name = 'general' AND type IN ('text', 'voice')`)
 	var n int
