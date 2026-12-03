@@ -194,12 +194,14 @@ irvc reads its configuration from the environment.
 
 Voice and video are off until the three LiveKit variables are set.
 
-The address, database, media directory, upload size and LiveKit URL also have
+The address, database, media directory, emoji directory (`--emoji-dir`),
+custom emoji toggle (`--custom-emojis`), upload size, and LiveKit URL also have
 flags. Run `./irvc --help`.
 
 ## Development
 
     make          # build the server and the web app
+    make check    # gofmt, go vet, go test -race, tsc, oxlint, hygiene check
     make test     # go test, and the npm tests if there are any
     make fmt      # goimports, oxfmt and oxlint
 
