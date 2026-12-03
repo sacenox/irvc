@@ -14,6 +14,15 @@ import {
   Video,
   X,
 } from "lucide-react";
+import {
+  AlertDialog,
+  AlertDialogBackdrop,
+  AlertDialogClose,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+  createConfirm,
+} from "@ui-sdk/react/alert-dialog";
 import { cn } from "cn";
 import { Button, Centered, IconButton, Menu as MenuPrimitive, MenuItem } from "@/ui";
 import { api, fetchEmojis } from "../lib/api";
@@ -161,6 +170,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
   const lastTypingSent = useRef({ channel: 0, at: 0 });
   const [customEmojisEnabled, setCustomEmojisEnabled] = useState(true);
   const [customEmojis, setCustomEmojis] = useState<CustomEmoji[]>([]);
+  const [confirmDelete] = useState(() => createConfirm<Channel>());
   const mentions = useMentions(selectedId);
   const readMentions = mentions.markRead;
 
@@ -511,16 +521,28 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
     send(JSON.stringify({ type: "typing", channelId: selected.id }));
   }
 
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
+  const threadReplyRef = useRef(threadReplyTo);
+  threadReplyRef.current = threadReplyTo;
+
   useEffect(() => {
-    if (!active && !thread) return;
+    if (!thread) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      if (active) setActive(null);
-      else if (thread && !editing) setThread(null);
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing) return;
+      if (activeRef.current || editingRef.current) return;
+      if (threadReplyRef.current) {
+        setThreadReplyTo(null);
+        return;
+      }
+      setThread(null);
+      setThreadReplyTo(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, thread, editing]);
+  }, [thread]);
 
   useEffect(() => {
     selectedId.current = selected?.id ?? null;
@@ -676,7 +698,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
   }
 
   async function deleteChannel(c: Channel) {
-    if (c.type === "text" && !confirm(`Delete #${c.name} and all its messages?`)) return;
+    if (c.type === "text" && !(await confirmDelete(c))) return;
     await api(`/channels/${c.id}`, { method: "DELETE" }).catch(() => {});
   }
 
@@ -965,11 +987,14 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
                         </IconButton>
                       }
                     >
-                      {(close) => (
-                        <MenuItem danger onClick={() => (close(), deleteChannel(selected))}>
-                          <Trash2 size={14} /> delete channel
-                        </MenuItem>
-                      )}
+                      <MenuItem
+                        danger
+                        onSelect={() => {
+                          void deleteChannel(selected);
+                        }}
+                      >
+                        <Trash2 size={14} /> delete channel
+                      </MenuItem>
                     </MenuPrimitive>
                   )}
                 </div>
@@ -1169,6 +1194,31 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
           )}
         </main>
       </div>
+      <AlertDialog controller={confirmDelete.controller}>
+        <AlertDialogBackdrop className="dialog-backdrop" />
+        <AlertDialogContent<Channel> className="dialog-panel space-y-4">
+          {(state) => (
+            <>
+              <div className="space-y-1.5">
+                <AlertDialogTitle className="text-sm font-semibold">
+                  delete #{state.payload?.name}?
+                </AlertDialogTitle>
+                <AlertDialogDescription className="text-xs text-muted">
+                  this deletes the channel and all its messages.
+                </AlertDialogDescription>
+              </div>
+              <div className="flex justify-end gap-2">
+                <AlertDialogClose render={<Button variant="secondary" size="sm" />}>
+                  cancel
+                </AlertDialogClose>
+                <AlertDialogClose value="confirm" render={<Button variant="danger" size="sm" />}>
+                  delete
+                </AlertDialogClose>
+              </div>
+            </>
+          )}
+        </AlertDialogContent>
+      </AlertDialog>
     </EmojiContext.Provider>
   );
 }

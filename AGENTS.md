@@ -25,3 +25,7 @@ frontend; run `npm run dev` in `web/` for HMR. Details in
 built image changes, so it can keep serving a stale frontend. After changing
 code, recreate with `podman-compose up -d --force-recreate` (and rebuild the
 image with `podman-compose build --no-cache` if the build itself is cached).
+
+Run `python3 scripts/qa_stress.py --out-dir /tmp/irvc-qa` to run the adversarial
+browser stress and regression suite against a throwaway local server using
+`agent-browser`.

@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ClipboardEvent,
@@ -7,18 +8,30 @@ import {
   type KeyboardEvent,
 } from "react";
 import { CornerDownRight, Film, ImagePlus, SendHorizontal, Smile, X } from "lucide-react";
-import { cn } from "cn";
-import { Button, IconButton } from "@/ui";
+import { Textarea as SdkTextarea } from "@ui-sdk/react/textarea";
+import {
+  TriggerMenu,
+  TriggerMenuContent,
+  TriggerMenuInput,
+  TriggerMenuItem,
+  TriggerMenuList,
+  TriggerMenuStatus,
+  createTriggerMenuController,
+  type TriggerDefinition,
+  type TriggerMenuDataItem,
+} from "@ui-sdk/react/trigger-menu";
+import { Button, IconButton, Popover, PopoverContent, PopoverTrigger, TextInput } from "@/ui";
 import { api, gifs, upload } from "../lib/api";
-import { searchEmojis, useEmojis, type EmojiItem } from "../lib/emoji";
+import { standardEmojis, useEmojis, type EmojiItem } from "../lib/emoji";
 import { groupMentions } from "../lib/mentions";
 import { userColor } from "../lib/scheme";
 import { toast } from "../lib/toast";
 import type { Channel, Gif, Message, UserSummary } from "../lib/types";
 import EmojiPicker from "./EmojiPicker";
 
-const maxInputHeight = 200;
 const maxSuggestions = 8;
+
+type TriggerItem = TriggerMenuDataItem<string>;
 
 export default function Composer({
   channel,
@@ -43,29 +56,102 @@ export default function Composer({
 }) {
   const { custom: customEmojis, showCustom, autocomplete: emojiAutocomplete } = useEmojis();
   const [body, setBody] = useState("");
-  const [mention, setMention] = useState<{ query: string; start: number; index: number } | null>(
-    null,
-  );
-  const [emojiMenu, setEmojiMenu] = useState<{
-    query: string;
-    start: number;
-    index: number;
-  } | null>(null);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [picker, setPicker] = useState<{ gifs: Gif[]; query: string } | null>(null);
+  const [triggerMenu] = useState(() => createTriggerMenuController());
   const textarea = useRef<HTMLTextAreaElement>(null);
   const file = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    const el = textarea.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, maxInputHeight)}px`;
-  }, [body]);
+  const gifReq = useRef(0);
 
   useEffect(() => {
     if (replyTo) textarea.current?.focus();
   }, [replyTo]);
+
+  const emojiByKey = useMemo(() => {
+    const map = new Map<string, EmojiItem>();
+    if (showCustom) {
+      for (const e of customEmojis) {
+        map.set(`custom:${e.name}`, {
+          kind: "custom",
+          name: e.name,
+          url: e.url,
+          category: "custom",
+        });
+      }
+    }
+    for (const e of standardEmojis) {
+      map.set(`unicode:${e.name}`, e);
+    }
+    return map;
+  }, [customEmojis, showCustom]);
+
+  const mentionItems = useMemo<TriggerItem[]>(
+    () =>
+      [...new Set([...users.map((u) => u.username), ...groupMentions])].map((name) => ({
+        value: name,
+        label: name,
+      })),
+    [users],
+  );
+
+  const emojiItems = useMemo<TriggerItem[]>(
+    () =>
+      [...emojiByKey.entries()].map(([key, item]) => ({
+        value: key,
+        label: item.name,
+        keywords: item.kind === "unicode" ? item.aliases : undefined,
+      })),
+    [emojiByKey],
+  );
+
+  const triggers = useMemo<TriggerDefinition<string>[]>(() => {
+    const list: TriggerDefinition<string>[] = [
+      {
+        char: "@",
+        pattern: /[\w-]/,
+        filter: false,
+        insert: (item) => `@${item.label} `,
+      },
+    ];
+
+    if (emojiAutocomplete) {
+      list.push({
+        char: ":",
+        pattern: /[a-z0-9_+-]/i,
+        maxLength: 32,
+        filter: false,
+        insert: (item) => {
+          const found = emojiByKey.get(item.value);
+          if (!found) return `:${item.label}: `;
+          return found.kind === "custom" ? `:${found.name}: ` : `${found.char} `;
+        },
+      });
+    }
+
+    return list;
+  }, [emojiAutocomplete, emojiByKey]);
+
+  function suggestionsFor(trigger: string | null, query: string): TriggerItem[] {
+    if (trigger === "@") {
+      const q = query.toLowerCase();
+      return mentionItems
+        .filter((item) => item.label.toLowerCase().startsWith(q))
+        .slice(0, maxSuggestions);
+    }
+    if (trigger === ":") {
+      const q = query.trim().toLowerCase();
+      if (!q) return [];
+      const prefix: TriggerItem[] = [];
+      const contains: TriggerItem[] = [];
+      for (const item of emojiItems) {
+        const names = [item.label, ...(item.keywords ?? [])];
+        if (names.some((n) => n.toLowerCase().startsWith(q))) prefix.push(item);
+        else if (names.some((n) => n.toLowerCase().includes(q))) contains.push(item);
+      }
+      return [...prefix, ...contains].slice(0, maxSuggestions);
+    }
+    return [];
+  }
 
   function insert(text: string) {
     const el = textarea.current;
@@ -79,73 +165,6 @@ export default function Composer({
     });
   }
 
-  function suggest(query: string) {
-    const matching = (names: readonly string[]) =>
-      names.filter((name) => name.toLowerCase().startsWith(query.toLowerCase()));
-    const names = matching(users.map((u) => u.username)).slice(0, maxSuggestions);
-    return [...new Set([...names, ...matching(groupMentions)])];
-  }
-
-  function suggestEmojis(query: string) {
-    return searchEmojis(query, customEmojis, showCustom, maxSuggestions);
-  }
-
-  function detectCompletions(value: string, caret: number) {
-    const before = value.slice(0, caret);
-    const mentionQuery = /(?:^|\s)@([\w-]*)$/.exec(before)?.[1];
-    if (mentionQuery !== undefined && suggest(mentionQuery).length > 0) {
-      setMention({ query: mentionQuery, start: caret - mentionQuery.length, index: 0 });
-      setEmojiMenu(null);
-      return;
-    }
-    setMention(null);
-    if (!emojiAutocomplete) {
-      setEmojiMenu(null);
-      return;
-    }
-    const emojiQuery = /(?:^|\s):([a-z0-9_+-]{1,32})$/i.exec(before)?.[1];
-    setEmojiMenu(
-      emojiQuery !== undefined && suggestEmojis(emojiQuery).length > 0
-        ? { query: emojiQuery, start: caret - emojiQuery.length - 1, index: 0 }
-        : null,
-    );
-  }
-
-  function chooseEmoji(item: EmojiItem) {
-    const el = textarea.current;
-    const token = item.kind === "custom" ? `:${item.name}:` : item.char;
-    if (!el || !emojiMenu) {
-      insert(token + " ");
-      setShowEmojiPicker(false);
-      textarea.current?.focus();
-      return;
-    }
-    const caret = el.selectionStart ?? body.length;
-    setBody(body.slice(0, emojiMenu.start) + token + " " + body.slice(caret));
-    setEmojiMenu(null);
-    const pos = emojiMenu.start + token.length + 1;
-    requestAnimationFrame(() => {
-      el.focus();
-      el.setSelectionRange(pos, pos);
-    });
-  }
-
-  function chooseMention(name: string) {
-    const el = textarea.current;
-    if (!el || !mention) return;
-    const caret = el.selectionStart ?? body.length;
-    setBody(body.slice(0, mention.start) + name + " " + body.slice(caret));
-    setMention(null);
-    const pos = mention.start + name.length + 1;
-    requestAnimationFrame(() => {
-      el.focus();
-      el.setSelectionRange(pos, pos);
-    });
-  }
-
-  // media reports whether a file is worth uploading: a raster image or a
-  // browser-playable video. The name check catches files the browser gave no
-  // type, so the server can refuse them out loud instead of them vanishing.
   const media = (f: File) =>
     f.type.startsWith("image/") ||
     f.type.startsWith("video/") ||
@@ -159,7 +178,6 @@ export default function Composer({
         const { url } = await upload(f);
         insert(`![${f.name}](${url})\n`);
       } catch (e) {
-        // a failed upload should not block the rest, but say why
         failed.push(e instanceof Error ? e.message : "could not upload");
       }
     }
@@ -168,16 +186,21 @@ export default function Composer({
   }
 
   async function openGifs(query: string) {
+    const req = ++gifReq.current;
     try {
-      setPicker({ gifs: await gifs(query), query });
-    } catch {
-      // the picker simply stays closed
-    }
+      const found = await gifs(query);
+      if (gifReq.current === req) setPicker({ gifs: found, query });
+    } catch {}
+  }
+
+  function closeGifs() {
+    gifReq.current++;
+    setPicker(null);
   }
 
   function pickGif(g: Gif) {
     insert(`![gif](${g.url})\n`);
-    setPicker(null);
+    closeGifs();
     textarea.current?.focus();
   }
 
@@ -186,8 +209,7 @@ export default function Composer({
     if (!text) return;
     const target = replyTo;
     setBody("");
-    setMention(null);
-    setEmojiMenu(null);
+    triggerMenu.close();
     setShowEmojiPicker(false);
     if (text === "/collapse") return onCollapse();
     const gif = /^\/gif(?:\s+(.*))?$/.exec(text);
@@ -209,37 +231,7 @@ export default function Composer({
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    const matches = mention ? suggest(mention.query) : [];
-    if (mention && matches.length > 0) {
-      const keys = ["ArrowDown", "ArrowUp", "Enter", "Tab", "Escape"];
-      if (keys.includes(e.key)) {
-        e.preventDefault();
-        if (e.key === "ArrowDown")
-          setMention({ ...mention, index: (mention.index + 1) % matches.length });
-        else if (e.key === "ArrowUp")
-          setMention({ ...mention, index: (mention.index - 1 + matches.length) % matches.length });
-        else if (e.key === "Escape") setMention(null);
-        else chooseMention(matches[mention.index]);
-        return;
-      }
-    }
-    const emojiMatches = emojiMenu ? suggestEmojis(emojiMenu.query) : [];
-    if (emojiMenu && emojiMatches.length > 0) {
-      const keys = ["ArrowDown", "ArrowUp", "Enter", "Tab", "Escape"];
-      if (keys.includes(e.key)) {
-        e.preventDefault();
-        if (e.key === "ArrowDown")
-          setEmojiMenu({ ...emojiMenu, index: (emojiMenu.index + 1) % emojiMatches.length });
-        else if (e.key === "ArrowUp")
-          setEmojiMenu({
-            ...emojiMenu,
-            index: (emojiMenu.index - 1 + emojiMatches.length) % emojiMatches.length,
-          });
-        else if (e.key === "Escape") setEmojiMenu(null);
-        else chooseEmoji(emojiMatches[emojiMenu.index]);
-        return;
-      }
-    }
+    if (triggerMenu.isOpen()) return;
     if (e.key === "Escape" && replyTo) {
       e.preventDefault();
       onCancelReply?.();
@@ -252,7 +244,6 @@ export default function Composer({
     }
   }
 
-  // Media pasted anywhere in the composer is uploaded and inlined.
   function onPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
     const files = [...e.clipboardData.files].filter(media);
     if (files.length === 0) return;
@@ -260,8 +251,6 @@ export default function Composer({
     attach(files);
   }
 
-  // Dropping media anywhere on the page attaches it. The listener is
-  // registered once and reads attach through a ref.
   const attachRef = useRef(attach);
   attachRef.current = attach;
   useEffect(() => {
@@ -283,71 +272,12 @@ export default function Composer({
     };
   }, [threadRootId]);
 
+  const inputPlaceholder =
+    placeholder ??
+    `message ${{ text: "#", voice: "", dm: "@", group: "" }[channel.type]}${channel.name}`;
+
   return (
     <div className="relative shrink-0 px-2 pt-1 pb-2 md:px-3 md:pb-3">
-      {picker && (
-        <GifPicker
-          state={picker}
-          onChange={setPicker}
-          onSearch={openGifs}
-          onPick={pickGif}
-          onClose={() => setPicker(null)}
-        />
-      )}
-      {showEmojiPicker && (
-        <EmojiPicker
-          className="absolute bottom-full left-2 z-40 mb-1 md:left-3"
-          onPick={(item) => {
-            const token = item.kind === "custom" ? `:${item.name}:` : item.char;
-            insert(token + " ");
-            setShowEmojiPicker(false);
-            textarea.current?.focus();
-          }}
-          onClose={() => setShowEmojiPicker(false)}
-        />
-      )}
-      {emojiMenu && suggestEmojis(emojiMenu.query).length > 0 && (
-        <div className="absolute bottom-full left-2 z-40 mb-1 w-64 overflow-hidden rounded-lg border border-line bg-raised py-1 shadow-xl md:left-3">
-          {suggestEmojis(emojiMenu.query).map((item, i) => (
-            <button
-              key={`${item.kind}:${item.name}`}
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => chooseEmoji(item)}
-              className={cn(
-                "menu-item flex items-center gap-2",
-                i === emojiMenu.index && "bg-surface",
-              )}
-            >
-              {item.kind === "custom" ? (
-                <span className="inline-flex size-5 shrink-0 items-center justify-center">
-                  <img src={item.url} alt={`:${item.name}:`} className="size-4 object-contain" />
-                </span>
-              ) : (
-                <span className="inline-flex size-5 shrink-0 items-center justify-center text-base leading-none">
-                  {item.char}
-                </span>
-              )}
-              <span className="truncate">:{item.name}:</span>
-            </button>
-          ))}
-        </div>
-      )}
-      {mention && suggest(mention.query).length > 0 && (
-        <div className="absolute bottom-full left-2 z-40 mb-1 w-56 overflow-hidden rounded-lg border border-line bg-raised py-1 shadow-xl md:left-3">
-          {suggest(mention.query).map((name, i) => (
-            <button
-              key={name}
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => chooseMention(name)}
-              className={cn("menu-item", i === mention.index && "bg-surface")}
-            >
-              {name}
-            </button>
-          ))}
-        </div>
-      )}
       {replyTo && (
         <div className="mb-1 flex items-center gap-1.5 rounded-md border border-line bg-surface px-2.5 py-1 text-xs">
           <CornerDownRight size={13} className="shrink-0 text-faint" />
@@ -371,87 +301,172 @@ export default function Composer({
           </IconButton>
         </div>
       )}
-      <form
-        onSubmit={(e: FormEvent) => {
-          e.preventDefault();
-          send();
-        }}
-        className="flex items-end gap-1.5 rounded-lg border border-line bg-raised p-1.5 focus-within:border-accent"
-      >
-        <input
-          ref={file}
-          type="file"
-          accept="image/*,video/*"
-          multiple
-          hidden
-          onChange={(e) => {
-            attach([...(e.target.files ?? [])]);
-            e.target.value = "";
+      <TriggerMenu controller={triggerMenu} triggers={triggers} autoHighlight loop>
+        <form
+          onSubmit={(e: FormEvent) => {
+            e.preventDefault();
+            send();
           }}
-        />
-        <IconButton
-          label="attach media"
-          size="sm"
-          onClick={() => file.current?.click()}
-          className="mb-0.5"
+          className="flex items-end gap-1.5 rounded-lg border border-line bg-raised p-1.5 focus-within:border-accent"
         >
-          <ImagePlus />
-        </IconButton>
-        <IconButton
-          label="emoji picker"
-          size="sm"
-          className="mb-0.5"
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={() => {
-            setPicker(null);
-            setMention(null);
-            setEmojiMenu(null);
-            setShowEmojiPicker((v) => !v);
-          }}
+          <input
+            ref={file}
+            type="file"
+            accept="image/*,video/*"
+            multiple
+            hidden
+            onChange={(e) => {
+              attach([...(e.target.files ?? [])]);
+              e.target.value = "";
+            }}
+          />
+          <IconButton
+            label="attach media"
+            size="sm"
+            onClick={() => file.current?.click()}
+            className="mb-0.5"
+          >
+            <ImagePlus />
+          </IconButton>
+          <Popover open={showEmojiPicker} onOpenChange={setShowEmojiPicker}>
+            <PopoverTrigger
+              render={
+                <IconButton label="emoji picker" size="sm" className="mb-0.5">
+                  <Smile />
+                </IconButton>
+              }
+            />
+            <PopoverContent
+              side="top"
+              align="start"
+              sideOffset={8}
+              aria-label="emoji picker"
+              className="p-0"
+            >
+              <EmojiPicker
+                onPick={(item) => {
+                  const token = item.kind === "custom" ? `:${item.name}:` : item.char;
+                  insert(token + " ");
+                  setShowEmojiPicker(false);
+                }}
+                onClose={() => setShowEmojiPicker(false)}
+              />
+            </PopoverContent>
+          </Popover>
+          <Popover
+            open={picker !== null}
+            onOpenChange={(next) => {
+              if (next) {
+                setShowEmojiPicker(false);
+                void openGifs("");
+              } else {
+                closeGifs();
+              }
+            }}
+          >
+            <PopoverTrigger
+              render={
+                <IconButton label="gif picker" size="sm" className="mb-0.5">
+                  <Film />
+                </IconButton>
+              }
+            />
+            <PopoverContent
+              side="top"
+              align="start"
+              sideOffset={8}
+              aria-label="gif picker"
+              className="w-[min(24rem,calc(100vw-1rem))] p-2"
+            >
+              {picker && (
+                <GifPicker
+                  state={picker}
+                  onChange={setPicker}
+                  onSearch={openGifs}
+                  onPick={pickGif}
+                  onClose={closeGifs}
+                />
+              )}
+            </PopoverContent>
+          </Popover>
+          <TriggerMenuInput
+            render={
+              <SdkTextarea
+                ref={textarea}
+                autoResize
+                rows={1}
+                aria-label={inputPlaceholder}
+                placeholder={inputPlaceholder}
+                value={body}
+                onChange={(e) => {
+                  setBody(e.target.value);
+                  if (e.target.value.trim()) onTyping();
+                }}
+                onKeyDown={onKeyDown}
+                onPaste={onPaste}
+                className="max-h-[200px] min-h-7 flex-1 resize-none self-center bg-transparent py-1 text-base leading-6 outline-none md:text-sm"
+              />
+            }
+          />
+          <Button
+            type="submit"
+            variant="primary"
+            size="sm"
+            className="mb-0.5"
+            disabled={!body.trim()}
+            aria-label="send message"
+          >
+            <SendHorizontal />
+          </Button>
+        </form>
+        <div className="sr-only">
+          <TriggerMenuStatus />
+        </div>
+        <TriggerMenuContent
+          side="top"
+          align="start"
+          sideOffset={6}
+          collisionPadding={8}
+          className="menu w-64"
         >
-          <Smile />
-        </IconButton>
-        <IconButton
-          label="gif picker"
-          size="sm"
-          className="mb-0.5"
-          onClick={() => {
-            setShowEmojiPicker(false);
-            setMention(null);
-            setEmojiMenu(null);
-            openGifs("");
-          }}
-        >
-          <Film />
-        </IconButton>
-        <textarea
-          ref={textarea}
-          rows={1}
-          placeholder={
-            placeholder ??
-            `message ${{ text: "#", voice: "", dm: "@", group: "" }[channel.type]}${channel.name}`
-          }
-          value={body}
-          onChange={(e) => {
-            setBody(e.target.value);
-            if (e.target.value.trim()) onTyping();
-            detectCompletions(e.target.value, e.target.selectionStart ?? e.target.value.length);
-          }}
-          onKeyDown={onKeyDown}
-          onPaste={onPaste}
-          className="max-h-[200px] min-h-7 flex-1 resize-none self-center bg-transparent py-1 text-base leading-6 outline-none md:text-sm"
-        />
-        <Button
-          type="submit"
-          variant="primary"
-          size="sm"
-          className="mb-0.5"
-          disabled={!body.trim()}
-          aria-label="send message"
-        >
-          <SendHorizontal />
-        </Button>
-      </form>
+          <TriggerMenuList>
+            {(state) =>
+              suggestionsFor(state.trigger, state.query).map((item) => {
+                const emoji = state.trigger === ":" ? emojiByKey.get(item.value) : undefined;
+                return (
+                  <TriggerMenuItem
+                    key={item.value}
+                    value={item.value}
+                    label={item.label}
+                    className="menu-item"
+                  >
+                    {emoji ? (
+                      <>
+                        {emoji.kind === "custom" ? (
+                          <span className="inline-flex size-5 shrink-0 items-center justify-center">
+                            <img
+                              src={emoji.url}
+                              alt={`:${emoji.name}:`}
+                              className="size-4 object-contain"
+                            />
+                          </span>
+                        ) : (
+                          <span className="inline-flex size-5 shrink-0 items-center justify-center text-base leading-none">
+                            {emoji.char}
+                          </span>
+                        )}
+                        <span className="truncate">:{emoji.name}:</span>
+                      </>
+                    ) : (
+                      <span className="truncate">{item.label}</span>
+                    )}
+                  </TriggerMenuItem>
+                );
+              })
+            }
+          </TriggerMenuList>
+        </TriggerMenuContent>
+      </TriggerMenu>
     </div>
   );
 }
@@ -470,23 +485,20 @@ function GifPicker({
   onClose: () => void;
 }) {
   return (
-    <div className="absolute right-2 bottom-full z-40 mb-1 w-[min(24rem,calc(100vw-1rem))] rounded-lg border border-line bg-raised p-2 shadow-xl md:right-3">
+    <>
       <div className="flex items-center gap-1.5">
-        <input
+        <TextInput
           autoFocus
           value={state.query}
-          onChange={(e) => onChange({ ...state, query: e.target.value })}
+          onValueChange={(query) => onChange({ ...state, query })}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               e.preventDefault();
               onSearch(state.query.trim());
-            } else if (e.key === "Escape") {
-              e.preventDefault();
-              onClose();
             }
           }}
           placeholder="search gifs"
-          className="input input-md"
+          aria-label="search gifs"
         />
         <IconButton label="close gif picker" size="sm" onClick={onClose}>
           <X />
@@ -508,6 +520,6 @@ function GifPicker({
           ))}
         </div>
       )}
-    </div>
+    </>
   );
 }

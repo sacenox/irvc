@@ -84,7 +84,7 @@ export default function ThreadPane({
       <div
         data-msg-id={root.id}
         className={cn(
-          "shrink-0 border-b border-line px-3 py-2.5 transition-colors md:px-4",
+          "max-h-[40%] shrink-0 overflow-y-auto border-b border-line px-3 py-2.5 transition-colors md:px-4",
           highlightedId === root.id && "bg-raised",
         )}
       >

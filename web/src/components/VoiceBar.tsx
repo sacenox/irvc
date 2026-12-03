@@ -13,7 +13,16 @@ import {
   VolumeX,
 } from "lucide-react";
 import { cn } from "cn";
-import { Dot, IconButton, Menu, MenuItem, VoiceMarks } from "@/ui";
+import {
+  Button,
+  Dot,
+  IconButton,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  Slider,
+  VoiceMarks,
+} from "@/ui";
 import type { VoiceOccupant } from "../lib/types";
 import type { Voice } from "../lib/voice";
 import { userColor } from "../lib/scheme";
@@ -28,12 +37,8 @@ function loadVolumes(): Record<string, number> {
   }
 }
 
-// Screen sharing needs getDisplayMedia: absent on mobile and on plain http.
 const canShare = typeof navigator.mediaDevices?.getDisplayMedia === "function";
 
-// VoiceBar is the persistent "you are in a call" panel. It docks in the
-// sidebar on desktop and at the bottom of the screen on mobile, so the call
-// controls never depend on the sidebar being open.
 export default function VoiceBar({
   voice,
   self,
@@ -57,8 +62,6 @@ export default function VoiceBar({
   const [muted, setMuted] = useState<Set<string>>(new Set());
   const { peers, shares, speaking } = voice;
 
-  // Volumes live on participant objects, which are recreated on every
-  // connect, so re-apply them whenever the roster or the map changes.
   useEffect(() => {
     peers.forEach((p) => voice.setPeerVolume(p, muted.has(p) ? 0 : (volumes[p] ?? 1)));
   }, [peers, volumes, muted, voice]);
@@ -132,10 +135,7 @@ export default function VoiceBar({
               <button
                 type="button"
                 onClick={() => onOpenShare?.(s.id)}
-                className={cn(
-                  "row w-full py-1 text-sm",
-                  openShare === s.id && "text-accent",
-                )}
+                className={cn("row w-full py-1 text-sm", openShare === s.id && "text-accent")}
               >
                 <ScreenShare size={12} />
                 <span className="flex-1 truncate">
@@ -172,7 +172,9 @@ export default function VoiceBar({
           </IconButton>
         )}
         <IconButton
-          label={!canShare ? "screen share needs https" : voice.sharing ? "stop sharing" : "share screen"}
+          label={
+            !canShare ? "screen share needs https" : voice.sharing ? "stop sharing" : "share screen"
+          }
           variant={voice.sharing ? "secondary" : "ghost"}
           disabled={!canShare}
           onClick={voice.toggleShare}
@@ -203,33 +205,48 @@ function PeerMenu({
   onToggleMute: (name: string) => void;
 }) {
   return (
-    <Menu
-      align="start"
-      className="min-w-0 flex-1"
-      trigger={
-        <button type="button" aria-label={`${name} volume`} className="row w-full py-1 text-sm">
-          <Dot on={speaking} />
-          <span className="flex-1 truncate" style={{ color: userColor(name) }}>
-            {name}
-          </span>
-        </button>
-      }
-    >
-      {() => (
-        <>
-          <div className="px-2.5 py-1.5 text-xs text-faint">volume {Math.round(volume * 100)}%</div>
-          <input
-            type="range"
-            min={0}
-            max={1}
-            step={0.01}
-            value={volume}
-            onChange={(e) => onVolume(name, Number(e.target.value))}
-            className="w-full accent-[var(--accent)]"
-          />
-          <MenuItem onClick={() => onToggleMute(name)}>{muted ? "unmute" : "mute"}</MenuItem>
-        </>
-      )}
-    </Menu>
+    <Popover>
+      <PopoverTrigger
+        render={
+          <button
+            type="button"
+            aria-label={`${name} volume`}
+            className="row min-w-0 flex-1 py-1 text-sm"
+          >
+            <Dot on={speaking} />
+            <span className="flex-1 truncate" style={{ color: userColor(name) }}>
+              {name}
+            </span>
+          </button>
+        }
+      />
+      <PopoverContent
+        align="start"
+        sideOffset={4}
+        aria-label={`${name} audio controls`}
+        className="w-48 space-y-2 p-2.5"
+      >
+        <div className="flex items-center justify-between text-xs text-faint">
+          <span>volume</span>
+          <span className="tabular-nums">{Math.round(volume * 100)}%</span>
+        </div>
+        <Slider
+          min={0}
+          max={1}
+          step={0.01}
+          value={volume}
+          label={`${name} volume`}
+          onChange={(v) => onVolume(name, v)}
+        />
+        <Button
+          size="sm"
+          variant={muted ? "primary" : "secondary"}
+          className="w-full"
+          onClick={() => onToggleMute(name)}
+        >
+          {muted ? "unmute" : "mute"}
+        </Button>
+      </PopoverContent>
+    </Popover>
   );
 }
