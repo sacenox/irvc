@@ -174,7 +174,7 @@
     @apply inline-flex min-w-5 shrink-0 items-center justify-center rounded-full bg-accent px-1.5 text-[0.7rem] leading-5 font-semibold text-accent-fg;
   }
   .chip {
-    @apply inline-flex items-center gap-1 rounded-md border border-line px-1.5 py-1 text-xs leading-none text-muted transition-colors hover:border-accent/60;
+    @apply inline-flex h-6 items-center gap-1 rounded-md border border-line px-1.5 text-xs leading-none tabular-nums text-muted transition-colors hover:border-accent/60;
   }
   .chip-active {
     @apply border-accent/60 bg-accent/15 text-fg;
@@ -247,9 +247,19 @@
   .md td {
     @apply border border-line px-2 py-1 text-left;
   }
-  .md img,
+  .md img:not(.emoji-inline),
   .md video {
     @apply my-1 max-h-80 max-w-full rounded-md border border-line;
+  }
+  .md img.emoji-inline {
+    display: inline-block;
+    height: 1.25em;
+    width: auto;
+    margin: 0 0.06em;
+    vertical-align: -0.25em;
+    border: 0;
+    border-radius: 0;
+    object-fit: contain;
   }
 }
 

@@ -15,6 +15,8 @@ type Config struct {
 	LiveKitKey    string
 	LiveKitSecret string
 	MediaDir      string
+	EmojiDir      string
+	CustomEmojis  bool
 	MaxUpload     int64
 	GiphyKey      string
 	TrustedUsers  []string
@@ -29,6 +31,8 @@ func LoadConfig() *Config {
 		LiveKitKey:    env("IRVC_LIVEKIT_API_KEY", ""),
 		LiveKitSecret: env("IRVC_LIVEKIT_SECRET", ""),
 		MediaDir:      env("IRVC_MEDIA_DIR", "media"),
+		EmojiDir:      env("IRVC_EMOJI_DIR", "emojis"),
+		CustomEmojis:  envBool("IRVC_CUSTOM_EMOJIS", true),
 		MaxUpload:     envInt("IRVC_MAX_UPLOAD", 8<<20),
 		GiphyKey:      os.Getenv("IRVC_GIPHY_API_KEY"),
 		TrustedUsers:  envList("IRVC_TRUSTED_USERS"),
@@ -55,6 +59,18 @@ func envInt(key string, def int64) int64 {
 		return def
 	}
 	return v
+}
+
+func envBool(key string, def bool) bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
+	switch v {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return def
+	}
 }
 
 func env(key, def string) string {

@@ -25,6 +25,8 @@ type event struct {
 	Channel   *Channel                   `json:"channel,omitempty"`
 	ChannelID int64                      `json:"channelId,omitempty"`
 	Username  string                     `json:"username,omitempty"`
+	Emoji     *CustomEmoji               `json:"emoji,omitempty"`
+	EmojiName string                     `json:"emojiName,omitempty"`
 }
 
 // VoiceOccupant is one user in a voice channel, as broadcast with presence.

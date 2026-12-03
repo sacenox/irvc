@@ -116,7 +116,7 @@ func TestGroupRefusesNonMember(t *testing.T) {
 		{"POST", channel + "/read", ""},
 		{"GET", channel + "/pins", ""},
 		{"POST", message + "/pin", ""},
-		{"POST", message + "/reactions", `{"reaction":"heart"}`},
+		{"POST", message + "/reactions", `{"reaction":"❤️"}`},
 		{"POST", channel + "/voice", ""},
 		{"POST", channel + "/ring", ""},
 		{"POST", channel + "/members", `{"userId":4}`},
@@ -144,7 +144,7 @@ func TestGroupEventsReachOnlyMembers(t *testing.T) {
 	msg := s.send(t, r, "ana", ch.ID, "hello")
 	message := fmt.Sprintf("/api/messages/%d", msg)
 	s.want(t, r, 200, "ana", "PATCH", message, `{"body":"edited"}`)
-	s.want(t, r, 200, "bob", "POST", message+"/reactions", `{"reaction":"heart"}`)
+	s.want(t, r, 200, "bob", "POST", message+"/reactions", `{"reaction":"❤️"}`)
 	s.want(t, r, 200, "bob", "POST", message+"/pin", "")
 	s.want(t, r, 200, "ana", "DELETE", message+"/preview", "")
 	s.hub.typing(cat, ch.ID)

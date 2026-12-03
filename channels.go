@@ -724,13 +724,6 @@ func (s *Server) handleEditMessage(c *gin.Context) {
 	c.JSON(http.StatusOK, m)
 }
 
-var validReactions = map[string]bool{
-	"+1":    true,
-	"-1":    true,
-	"heart": true,
-	"laugh": true,
-}
-
 type reactionRequest struct {
 	Reaction string `json:"reaction"`
 }
@@ -742,7 +735,7 @@ func (s *Server) handleToggleReaction(c *gin.Context) {
 		return
 	}
 	var req reactionRequest
-	if err := c.ShouldBindJSON(&req); err != nil || !validReactions[req.Reaction] {
+	if err := c.ShouldBindJSON(&req); err != nil || !s.isValidReaction(req.Reaction) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid reaction"})
 		return
 	}

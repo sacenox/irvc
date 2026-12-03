@@ -3,7 +3,7 @@ import { cn } from "cn";
 import { IconButton } from "@/ui";
 import { userColor } from "../lib/scheme";
 import { Time } from "../lib/time";
-import type { Channel, GroupMention, Message, UserSummary } from "../lib/types";
+import type { Channel, GroupMention, Message, Reaction, UserSummary } from "../lib/types";
 import Composer from "./Composer";
 import Markdown from "./Markdown";
 import MessageList from "./MessageList";
@@ -23,6 +23,7 @@ export default function ThreadPane({
   activeId,
   highlightedId,
   onSelect,
+  onReact,
   onJumpTo,
   onCancelReply,
   onToggleImages,
@@ -50,6 +51,7 @@ export default function ThreadPane({
   activeId: number | null;
   highlightedId: number | null;
   onSelect: (msg: Message, anchor: HTMLElement) => void;
+  onReact?: (msg: Message, reaction: Reaction) => void;
   onJumpTo: (id: number) => void;
   onCancelReply: () => void;
   onToggleImages: (id: number) => void;
@@ -124,6 +126,7 @@ export default function ThreadPane({
           activeId={activeId}
           highlightedId={highlightedId}
           onSelect={onSelect}
+          onReact={onReact}
           onJumpTo={onJumpTo}
           onLoadOlder={() => {}}
           onToggleImages={onToggleImages}

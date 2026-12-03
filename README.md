@@ -183,6 +183,8 @@ irvc reads its configuration from the environment.
 | `IRVC_LISTEN_ADDR` | `:8080` | Address to listen on. |
 | `IRVC_DB_PATH` | `irvc.db` | The SQLite file. |
 | `IRVC_MEDIA_DIR` | `media` | Where uploads are stored. |
+| `IRVC_EMOJI_DIR` | `emojis` | Directory of local custom emoji images (see [emojis/README.md](emojis/README.md)). |
+| `IRVC_CUSTOM_EMOJIS` | `true` | Enables custom emojis server-wide (`false` disables pack and upload emojis). |
 | `IRVC_MAX_UPLOAD` | `8388608` | Largest upload, in bytes. |
 | `IRVC_LIVEKIT_URL` | none | The LiveKit URL the browser connects to. |
 | `IRVC_LIVEKIT_API_KEY` | none | Must match a key in `livekit.yaml`. |
@@ -208,6 +210,7 @@ For hot reload, run `npm run dev` in `web/`. Vite proxies `/api` to `:8080`.
 [deploy/dev](deploy/dev/README.md) is a full local stack in containers, with
 LiveKit and six test users. [irvc.md](irvc.md) is the design document.
 [fruit/README.md](fruit/README.md) explains how to add color schemes.
+[emojis/README.md](emojis/README.md) explains how to populate a local custom emoji pack.
 
 ## License
 

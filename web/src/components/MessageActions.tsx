@@ -1,9 +1,25 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { EyeOff, MessageSquare, Pencil, Pin, PinOff, Reply, Trash2, X } from "lucide-react";
+import {
+  EyeOff,
+  MessageSquare,
+  Pencil,
+  Pin,
+  PinOff,
+  Reply,
+  SmilePlus,
+  Trash2,
+  X,
+} from "lucide-react";
 import { Button, IconButton } from "@/ui";
+import type { EmojiItem } from "../lib/emoji";
 import type { Message, Reaction } from "../lib/types";
-import { reactions } from "./MessageList";
+import EmojiPicker from "./EmojiPicker";
+
+const quickReactions: { key: Reaction; label: string }[] = [
+  { key: "👍", label: "+1" },
+  { key: "👎", label: "-1" },
+];
 
 // MessageActions is the contextual popover for the selected message: tap the ⋯
 // on any message (or the row) and the actions float beside it, reachable on
@@ -41,6 +57,13 @@ export default function MessageActions({
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  const [showPicker, setShowPicker] = useState(false);
+
+  function pickEmojiReaction(item: EmojiItem) {
+    onReact(item.kind === "custom" ? `:${item.name}:` : item.char);
+    setShowPicker(false);
+    onClose();
+  }
 
   // Track the anchor element through list scrolling, resizes and relayouts.
   useLayoutEffect(() => {
@@ -76,53 +99,67 @@ export default function MessageActions({
         left: pos?.left ?? 0,
         visibility: pos ? "visible" : "hidden",
       }}
-      className="fixed z-40 flex w-max max-w-[calc(100vw-1rem)] flex-wrap items-center gap-1 rounded-lg border border-line bg-raised p-1.5 shadow-lg"
+      className="fixed z-40 flex w-max max-w-[calc(100vw-1rem)] flex-col gap-1"
     >
-      {reactions.map(({ key, label, Icon }) => (
+      <div className="flex flex-wrap items-center gap-1 rounded-lg border border-line bg-raised p-1.5 shadow-lg">
+        {quickReactions.map(({ key, label }) => (
+          <IconButton
+            key={key}
+            label={`react ${label}`}
+            size="sm"
+            className="size-9"
+            onClick={() => onReact(key)}
+          >
+            <span className="text-base leading-none">{key}</span>
+          </IconButton>
+        ))}
         <IconButton
-          key={key}
-          label={`react ${label}`}
+          label="more reactions"
           size="sm"
           className="size-9"
-          onClick={() => onReact(key)}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => setShowPicker((v) => !v)}
         >
-          <Icon />
+          <SmilePlus />
         </IconButton>
-      ))}
-      <span className="mx-1 h-6 w-px bg-line" />
-      {onReply && (
-        <Button size="sm" variant="ghost" onClick={onReply}>
-          <Reply /> reply
-        </Button>
-      )}
-      {onThread && (
-        <Button size="sm" variant="ghost" onClick={onThread}>
-          <MessageSquare /> thread
-        </Button>
-      )}
-      <Button size="sm" variant="ghost" onClick={onPin}>
-        {pinned ? <PinOff /> : <Pin />} {pinned ? "unpin" : "pin"}
-      </Button>
-      {own && (
-        <>
-          <span className="mx-1 h-6 w-px bg-line" />
-          <Button size="sm" variant="ghost" onClick={onEdit}>
-            <Pencil /> edit
+        <span className="mx-1 h-6 w-px bg-line" />
+        {onReply && (
+          <Button size="sm" variant="ghost" onClick={onReply}>
+            <Reply /> reply
           </Button>
-          {message.preview?.kind === "card" && (
-            <Button size="sm" variant="ghost" onClick={onRemovePreview}>
-              <EyeOff /> remove preview
+        )}
+        {onThread && (
+          <Button size="sm" variant="ghost" onClick={onThread}>
+            <MessageSquare /> thread
+          </Button>
+        )}
+        <Button size="sm" variant="ghost" onClick={onPin}>
+          {pinned ? <PinOff /> : <Pin />} {pinned ? "unpin" : "pin"}
+        </Button>
+        {own && (
+          <>
+            <span className="mx-1 h-6 w-px bg-line" />
+            <Button size="sm" variant="ghost" onClick={onEdit}>
+              <Pencil /> edit
             </Button>
-          )}
-          <Button size="sm" variant="danger" onClick={onDelete}>
-            <Trash2 /> delete
-          </Button>
-        </>
+            {message.preview?.kind === "card" && (
+              <Button size="sm" variant="ghost" onClick={onRemovePreview}>
+                <EyeOff /> remove preview
+              </Button>
+            )}
+            <Button size="sm" variant="danger" onClick={onDelete}>
+              <Trash2 /> delete
+            </Button>
+          </>
+        )}
+        <span className="mx-1 h-6 w-px bg-line" />
+        <IconButton label="close message actions" size="sm" onClick={onClose}>
+          <X />
+        </IconButton>
+      </div>
+      {showPicker && (
+        <EmojiPicker onPick={pickEmojiReaction} onClose={() => setShowPicker(false)} />
       )}
-      <span className="mx-1 h-6 w-px bg-line" />
-      <IconButton label="close message actions" size="sm" onClick={onClose}>
-        <X />
-      </IconButton>
     </div>,
     document.body,
   );

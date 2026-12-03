@@ -20,7 +20,14 @@ export interface Channel {
   unread?: number;
 }
 
-export type Reaction = "+1" | "-1" | "heart" | "laugh";
+export type Reaction = string;
+
+export interface CustomEmoji {
+  name: string;
+  url: string;
+  source: "upload" | "pack";
+  createdBy?: number;
+}
 
 export interface Preview {
   url: string;
@@ -52,7 +59,7 @@ export interface Message {
   threadCount?: number;
   threadLastAt?: number;
   threadUsers?: string[];
-  reactions?: Partial<Record<Reaction, string[]>>;
+  reactions?: Record<string, string[]>;
   preview?: Preview;
 }
 
@@ -109,7 +116,9 @@ export interface WSEvent {
     | "pin"
     | "unpin"
     | "typing"
-    | "mentions";
+    | "mentions"
+    | "emoji_add"
+    | "emoji_delete";
   message?: Message;
   users?: string[];
   roster?: UserSummary[];
@@ -117,4 +126,6 @@ export interface WSEvent {
   channel?: Channel;
   channelId?: number;
   username?: string;
+  emoji?: CustomEmoji;
+  emojiName?: string;
 }
