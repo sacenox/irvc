@@ -113,6 +113,7 @@ export default function MessageActions({
           label="more reactions"
           size="sm"
           className="size-9"
+          onPointerDown={(e) => e.stopPropagation()}
           onClick={() => setShowPicker((v) => !v)}
         >
           <SmilePlus />

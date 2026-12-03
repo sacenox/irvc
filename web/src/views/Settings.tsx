@@ -435,11 +435,11 @@ function CustomEmojisSection({ trusted }: { trusted: boolean }) {
               }
             }}
           />
-          <Button size="sm" variant="secondary" onClick={() => fileRef.current?.click()}>
+          <Button size="md" variant="secondary" onClick={() => fileRef.current?.click()}>
             <Upload /> {file ? file.name : "choose image"}
           </Button>
           <Button
-            size="sm"
+            size="md"
             variant="primary"
             disabled={busy || !name.trim() || !file}
             onClick={submit}

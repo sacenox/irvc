@@ -72,6 +72,11 @@ export default function Composer({
     if (!el) return setBody((b) => b + text);
     const { selectionStart: start, selectionEnd: end } = el;
     setBody((b) => b.slice(0, start) + text + b.slice(end));
+    const pos = start + text.length;
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(pos, pos);
+    });
   }
 
   function suggest(query: string) {
@@ -315,9 +320,13 @@ export default function Composer({
               )}
             >
               {item.kind === "custom" ? (
-                <img src={item.url} alt={`:${item.name}:`} className="size-4 object-contain" />
+                <span className="inline-flex size-5 shrink-0 items-center justify-center">
+                  <img src={item.url} alt={`:${item.name}:`} className="size-4 object-contain" />
+                </span>
               ) : (
-                <span className="w-4 text-center leading-none">{item.char}</span>
+                <span className="inline-flex size-5 shrink-0 items-center justify-center text-base leading-none">
+                  {item.char}
+                </span>
               )}
               <span className="truncate">:{item.name}:</span>
             </button>
@@ -392,6 +401,7 @@ export default function Composer({
           label="emoji picker"
           size="sm"
           className="mb-0.5"
+          onPointerDown={(e) => e.stopPropagation()}
           onClick={() => {
             setPicker(null);
             setMention(null);

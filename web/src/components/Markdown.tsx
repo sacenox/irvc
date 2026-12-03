@@ -35,7 +35,7 @@ function Media({ src, alt }: { src?: string; alt?: string }) {
         alt={alt ?? ""}
         title={alt ?? ""}
         loading="lazy"
-        className="mx-[0.05em] inline-block h-[1.35em] w-auto align-[-0.2em]"
+        className="emoji-inline"
       />
     );
   }

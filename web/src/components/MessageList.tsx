@@ -56,6 +56,7 @@ export default function MessageList({
   activeId,
   highlightedId,
   onSelect,
+  onReact,
   onJumpTo,
   onOpenThread,
   onLoadOlder,
@@ -78,6 +79,7 @@ export default function MessageList({
   activeId: number | null;
   highlightedId?: number | null;
   onSelect: (msg: Message, anchor: HTMLElement) => void;
+  onReact?: (msg: Message, reaction: Reaction) => void;
   onJumpTo?: (id: number) => void;
   onOpenThread?: (msg: Message) => void;
   onLoadOlder: () => void;
@@ -207,6 +209,7 @@ export default function MessageList({
                 previewCollapsed={previewCollapsed(m.id)}
                 hidePreviews={hidePreviews}
                 onSelect={(anchor) => onSelect(m, anchor)}
+                onReact={onReact ? (r) => onReact(m, r) : undefined}
                 onJumpTo={onJumpTo}
                 onOpenThread={onOpenThread ? () => onOpenThread(m) : undefined}
                 onToggleImages={() => onToggleImages(m.id)}
@@ -248,6 +251,7 @@ function Row({
   previewCollapsed,
   hidePreviews,
   onSelect,
+  onReact,
   onJumpTo,
   onOpenThread,
   onToggleImages,
@@ -270,6 +274,7 @@ function Row({
   previewCollapsed: boolean;
   hidePreviews: boolean;
   onSelect: (anchor: HTMLElement) => void;
+  onReact?: (reaction: Reaction) => void;
   onJumpTo?: (id: number) => void;
   onOpenThread?: () => void;
   onToggleImages: () => void;
@@ -426,17 +431,23 @@ function Row({
                   key={key}
                   type="button"
                   title={`${key} — ${who.join(", ")}`}
-                  onClick={(e) => onSelect(e.currentTarget)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (onReact) onReact(key);
+                    else onSelect(e.currentTarget);
+                  }}
                   className={cn("chip", who.includes(username) && "chip-active")}
                 >
-                  {builtIn ? (
-                    <builtIn.Icon className="size-3" />
-                  ) : customEmoji ? (
-                    <img src={customEmoji.url} alt={key} className="size-3.5 object-contain" />
-                  ) : (
-                    <span className="leading-none">{key}</span>
-                  )}
-                  {who.length}
+                  <span className="inline-flex size-3.5 shrink-0 items-center justify-center">
+                    {builtIn ? (
+                      <builtIn.Icon className="size-3" />
+                    ) : customEmoji ? (
+                      <img src={customEmoji.url} alt={key} className="size-3.5 object-contain" />
+                    ) : (
+                      <span className="text-[13px] leading-none">{key}</span>
+                    )}
+                  </span>
+                  <span>{who.length}</span>
                 </button>
               );
             })}

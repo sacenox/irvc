@@ -1029,6 +1029,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
                     activeId={active?.message.id ?? null}
                     highlightedId={highlightedId}
                     onSelect={(m, anchor) => openActions(m, anchor, false)}
+                    onReact={react}
                     onJumpTo={(id) => jumpToMessage(id, false)}
                     onOpenThread={openThread}
                     onLoadOlder={loadOlder}
@@ -1091,6 +1092,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
                   activeId={active?.message.id ?? null}
                   highlightedId={highlightedId}
                   onSelect={(m, anchor) => openActions(m, anchor, true)}
+                  onReact={react}
                   onJumpTo={(id) => jumpToMessage(id, true)}
                   onCancelReply={() => setThreadReplyTo(null)}
                   onToggleImages={toggleImages}
@@ -1136,6 +1138,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
                     editing={editing?.pane ? editing : null}
                     activeId={active?.message.id ?? null}
                     onSelect={(m, anchor) => openActions(m, anchor, true)}
+                    onReact={react}
                     onLoadOlder={() => {}}
                     onToggleImages={toggleImages}
                     onTogglePreview={togglePreview}

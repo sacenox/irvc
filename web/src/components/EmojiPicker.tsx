@@ -33,11 +33,27 @@ export default function EmojiPicker({
   const { custom, showCustom } = useEmojis();
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<"all" | EmojiCategory>("all");
+  const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     inputRef.current?.focus();
-  }, []);
+    const onPointerDown = (e: PointerEvent) => {
+      if (!rootRef.current?.contains(e.target as Node)) onClose();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [onClose]);
 
   const hasCustom = showCustom && custom.length > 0;
   const categories = useMemo(
@@ -65,6 +81,7 @@ export default function EmojiPicker({
 
   return (
     <div
+      ref={rootRef}
       role="dialog"
       aria-label="emoji picker"
       className={cn(
@@ -90,7 +107,7 @@ export default function EmojiPicker({
           aria-label="search emojis"
           className="h-8 text-xs"
         />
-        <IconButton label="close emoji picker" size="sm" onClick={onClose}>
+        <IconButton label="close emoji picker" size="sm" className="size-8" onClick={onClose}>
           <X size={14} />
         </IconButton>
       </div>
@@ -133,7 +150,7 @@ export default function EmojiPicker({
                   src={item.url}
                   alt={`:${item.name}:`}
                   loading="lazy"
-                  className="size-6 object-contain"
+                  className="size-5 object-contain"
                 />
               ) : (
                 <span className="leading-none">{item.char}</span>
