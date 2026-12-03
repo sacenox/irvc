@@ -80,6 +80,11 @@ const components = {
       {children}
     </a>
   ),
+  table: ({ children }: { children?: ReactNode }) => (
+    <div className="md-table">
+      <table>{children}</table>
+    </div>
+  ),
   img: Media,
 };
 

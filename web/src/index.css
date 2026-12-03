@@ -295,8 +295,11 @@
   .md hr {
     @apply my-3 border-line;
   }
+  .md-table {
+    @apply my-2 max-w-full overflow-x-auto;
+  }
   .md table {
-    @apply my-2 border-collapse text-[0.9em];
+    @apply border-collapse text-[0.9em];
   }
   .md th,
   .md td {
