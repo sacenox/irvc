@@ -281,6 +281,27 @@ def seed_world(base_url, tok_alice, tok_bob, tmpdir):
             ">> nested blockquote for stress verification",
         ]
     )
+    reply_target = alice.request(
+        "POST",
+        f"/api/channels/{gid}/messages",
+        {"body": "Unique target text for reply deduplication check #29"},
+    )
+    adjacent_reply = bob.request(
+        "POST",
+        f"/api/channels/{gid}/messages",
+        {"body": "Direct adjacent reply right underneath target", "replyToId": reply_target["id"]},
+    )
+    intervening_msg = alice.request(
+        "POST",
+        f"/api/channels/{gid}/messages",
+        {"body": "Unrelated message between target and later reply"},
+    )
+    quoted_reply = bob.request(
+        "POST",
+        f"/api/channels/{gid}/messages",
+        {"body": "Non-adjacent reply that keeps the quoted snippet", "replyToId": reply_target["id"]},
+    )
+
     dense_msg = alice.request("POST", f"/api/channels/{gid}/messages", {"body": dense_md})
 
     long_url = "https://example.invalid/" + "segment-" * 20 + "end"
@@ -416,6 +437,10 @@ def seed_world(base_url, tok_alice, tok_bob, tmpdir):
         "media_id": media_msg["id"],
         "portrait_id": portrait_msg["id"],
         "tall_root_id": tall_root["id"],
+        "reply_target_id": reply_target["id"],
+        "adjacent_reply_id": adjacent_reply["id"],
+        "intervening_msg_id": intervening_msg["id"],
+        "quoted_reply_id": quoted_reply["id"],
         "alice_reply_id": alice_reply["id"],
         "reaction_count": len(reactions),
     }
@@ -599,6 +624,63 @@ def run_suite(browser, base_url, world, out_dir, runner):
         return f"pinned gap={pin_info['gap']:.0f}px, messages {initial_count} -> {paged_count}"
 
     runner.check("50+ messages scroll pinning and history paging", check_scroll_and_paging)
+
+    def check_reply_styling():
+        browser.eval_json(
+            f"""
+            const q = document.querySelector('main [data-msg-id="{world["quoted_reply_id"]}"]');
+            q.scrollIntoView({{ block: 'center' }});
+            return true;
+            """
+        )
+        time.sleep(0.15)
+        info = browser.eval_json(
+            f"""
+            const normal = document.querySelector('main [data-msg-id="{world["intervening_msg_id"]}"]');
+            const adj = document.querySelector('main [data-msg-id="{world["adjacent_reply_id"]}"]');
+            const quo = document.querySelector('main [data-msg-id="{world["quoted_reply_id"]}"]');
+            const normalBg = getComputedStyle(normal).backgroundColor;
+            const adjBg = getComputedStyle(adj).backgroundColor;
+            const quoBg = getComputedStyle(quo).backgroundColor;
+            const adjInner = getComputedStyle(adj.firstElementChild);
+            const quoInner = getComputedStyle(quo.firstElementChild);
+            return {{
+              adjAttr: adj.getAttribute('data-reply'),
+              quoAttr: quo.getAttribute('data-reply'),
+              adjRepeatsTarget: adj.innerText.includes('Unique target text for reply deduplication check #29'),
+              quoShowsTarget: quo.innerText.includes('Unique target text for reply deduplication check #29'),
+              adjHasArrow: !!adj.querySelector('button[aria-label^="reply to"] svg'),
+              normalBg,
+              adjBg,
+              quoBg,
+              adjMarginLeft: parseFloat(adjInner.marginLeft),
+              adjBorderLeft: parseFloat(adjInner.borderLeftWidth),
+              quoMarginLeft: parseFloat(quoInner.marginLeft),
+              quoBorderLeft: parseFloat(quoInner.borderLeftWidth),
+            }};
+            """
+        )
+        assert info["adjAttr"] == "adjacent", f"#29 expected adjacent reply attr: {info}"
+        assert info["quoAttr"] == "quoted", f"#29 expected quoted reply attr: {info}"
+        assert not info["adjRepeatsTarget"], f"#29 adjacent reply repeated target text: {info}"
+        assert info["quoShowsTarget"], f"#29 non-adjacent reply missing target quote: {info}"
+        assert info["adjHasArrow"], f"#29 adjacent reply missing arrow indicator: {info}"
+        assert info["adjBg"] != info["normalBg"] and info["quoBg"] != info["normalBg"], f"#29 reply background not differentiated: {info}"
+        assert info["adjMarginLeft"] > 0 and info["adjBorderLeft"] > 0, f"#29 adjacent reply missing indent/border: {info}"
+        assert info["quoMarginLeft"] > 0 and info["quoBorderLeft"] > 0, f"#29 quoted reply missing indent/border: {info}"
+        shot("15-desktop-replies.png")
+        browser.eval_json(
+            """
+            const scroller = document.querySelector('main .overflow-y-auto');
+            scroller.scrollTop = scroller.scrollHeight;
+            scroller.dispatchEvent(new Event('scroll'));
+            return true;
+            """
+        )
+        time.sleep(0.1)
+        return f"adjacent=deduped+arrow, quoted=snippet, indent={info['adjMarginLeft']:.0f}px border={info['adjBorderLeft']:.0f}px"
+
+    runner.check("#29 adjacent reply deduplication and reply styling", check_reply_styling)
 
     def switch_channel(name, expected_msg_id):
         browser.eval_json(
