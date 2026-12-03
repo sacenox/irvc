@@ -1,9 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { Track } from "livekit-client";
 
-// ScreenShareView fills the main pane with a screen-share video track. The video
-// element stays muted: share audio is a separate track and plays through the
-// call's own audio path, where deafen and per-peer volume already apply.
 export default function ScreenShareView({ track }: { track: Track }) {
   const ref = useRef<HTMLVideoElement>(null);
 

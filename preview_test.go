@@ -68,7 +68,6 @@ func TestPreviewFetch(t *testing.T) {
 	mux.HandleFunc("/huge", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		w.Write([]byte("<html><head>"))
-		// An endless head with no og tags: reading must stop at the cap.
 		junk := []byte(strings.Repeat("<!-- x -->", 1000))
 		for {
 			if _, err := w.Write(junk); err != nil {
@@ -107,8 +106,6 @@ func TestPreviewFetch(t *testing.T) {
 	}
 }
 
-// Meta values are decoded to plain text: single and double encoded entities
-// both come out as the characters they stand for, and markup stays literal.
 func TestParseOpenGraphEntities(t *testing.T) {
 	doc := `<head>
 		<meta property="og:title" content="Tom &amp;amp; Jerry &#8217;s &quot;best&quot;">

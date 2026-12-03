@@ -25,29 +25,18 @@ import (
 	"golang.org/x/net/html/charset"
 )
 
-// Link previews ("cards"): the first link in a message is fetched once, by the
-// server, and the Open Graph data found in its <head> is stored with the
-// message. Clients never contact the linked site, and the thumbnail is copied
-// into our own media store so viewers do not leak their address to it either.
-
 const (
-	// maxPreviewBytes bounds how much of a page we will read looking for the
-	// <head>. Pages are read lazily and abandoned at </head>, so a link to a
-	// huge file costs at most this much, and usually nothing: non-HTML content
-	// types are rejected before the body is touched.
 	maxPreviewBytes = 4 << 20
 	maxPreviewImage = 2 << 20
 	previewTimeout  = 10 * time.Second
 	maxRedirects    = 3
 )
 
-// Preview kinds. Only "card" is rendered; the rest are recorded so that we do
-// not fetch the same link again.
 const (
 	kindCard  = "card"
-	kindImage = "image" // the link is an image
-	kindOther = "other" // not HTML (a download, a PDF, ...) or unreadable
-	kindNone  = "none"  // HTML, but without Open Graph data
+	kindImage = "image"
+	kindOther = "other"
+	kindNone  = "none"
 )
 
 type Preview struct {
@@ -64,12 +53,8 @@ var (
 	linkPattern   = regexp.MustCompile(`https?://[^\s<>]+`)
 )
 
-// firstLink returns the first http(s) URL in a message body, or "". Markdown
-// image embeds (uploads, gifs) are skipped: they are already shown inline.
 func firstLink(body string) string {
 	loc := linkPattern.FindString(imageMarkdown.ReplaceAllString(body, " "))
-	// Trailing punctuation belongs to the sentence, not the URL. A closing
-	// paren is kept only when the URL has a matching opening one.
 	for loc != "" {
 		last := loc[len(loc)-1]
 		switch {
@@ -89,8 +74,6 @@ func firstLink(body string) string {
 
 var errBlockedAddr = errors.New("address not allowed")
 
-// Ranges that are not covered by the net.IP predicates but are not the public
-// internet either.
 var extraBlocked = func() []*net.IPNet {
 	var out []*net.IPNet
 	for _, c := range []string{"100.64.0.0/10", "198.18.0.0/15", "192.0.0.0/24", "240.0.0.0/4", "0.0.0.0/8"} {
@@ -100,7 +83,6 @@ var extraBlocked = func() []*net.IPNet {
 	return out
 }()
 
-// publicIP reports whether ip is somewhere a user-supplied link may send us.
 func publicIP(ip net.IP) bool {
 	if ip == nil || ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified() ||
 		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() {
@@ -120,10 +102,6 @@ type previewer struct {
 	sem      chan struct{}
 }
 
-// newPreviewer builds the fetcher. The address check runs inside the dialer,
-// on the IP actually being connected to, so it covers redirects and DNS tricks
-// (rebinding) that checking the URL up front would miss. allowPrivate exists
-// for tests that talk to a local server.
 func newPreviewer(mediaDir string, allowPrivate bool) *previewer {
 	dialer := &net.Dialer{
 		Timeout: 5 * time.Second,
@@ -141,7 +119,7 @@ func newPreviewer(mediaDir string, allowPrivate bool) *previewer {
 		client: &http.Client{
 			Timeout: previewTimeout,
 			Transport: &http.Transport{
-				Proxy:                  nil, // a proxy would bypass the dial check
+				Proxy:                  nil,
 				DialContext:            dialer.DialContext,
 				TLSHandshakeTimeout:    5 * time.Second,
 				ResponseHeaderTimeout:  5 * time.Second,
@@ -180,8 +158,6 @@ func (p *previewer) get(ctx context.Context, rawURL, accept string) (*http.Respo
 	return resp, nil
 }
 
-// fetch builds the preview for link. It returns nil only when the link could
-// not be fetched at all, so a transient failure is retried on the next edit.
 func (p *previewer) fetch(ctx context.Context, link string) *Preview {
 	resp, err := p.get(ctx, link, "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1")
 	if err != nil {
@@ -217,8 +193,6 @@ func (p *previewer) fetch(ctx context.Context, link string) *Preview {
 	return out
 }
 
-// parseOpenGraph reads og:* meta tags from the document head, stopping at
-// </head> or <body> (or the end of r) rather than parsing the whole page.
 func parseOpenGraph(r io.Reader, contentType string) map[string]string {
 	og := map[string]string{}
 	if cr, err := charset.NewReader(r, contentType); err == nil {
@@ -267,13 +241,6 @@ func parseOpenGraph(r io.Reader, contentType string) map[string]string {
 
 var entity = regexp.MustCompile(`&(#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);`)
 
-// cleanText turns a meta tag value into plain text for display. The tokenizer
-// has already decoded the attribute once (so &amp; is & and &#8217; is ’), but
-// plenty of sites encode twice (&amp;amp;), which would show up as a literal
-// "&amp;" in the card. So: decode once more if entities remain, drop control
-// characters and collapse whitespace. The result is plain text, never HTML;
-// the client renders it as a text node, so a title containing "<b>" displays as
-// those characters rather than being interpreted.
 func cleanText(s string) string {
 	s = strings.ToValidUTF8(s, "")
 	if entity.MatchString(s) {
@@ -296,8 +263,6 @@ func clip(s string, n int) string {
 	return strings.TrimSpace(string(r[:n-1])) + "…"
 }
 
-// cacheImage downloads a preview thumbnail into the media store and returns
-// its local URL, or "" if it is not a small raster image.
 func (p *previewer) cacheImage(ctx context.Context, src string) string {
 	resp, err := p.get(ctx, src, "image/*")
 	if err != nil {
@@ -339,9 +304,6 @@ func decodePreview(raw string) *Preview {
 	return &p
 }
 
-// refreshPreview brings a message's stored preview in line with its current
-// body. It runs in the background after a message is sent or edited, and tells
-// clients (as an edit event) only when a card appears or goes away.
 func (s *Server) refreshPreview(msgID int64) {
 	s.previews.sem <- struct{}{}
 	defer func() { <-s.previews.sem }()
@@ -372,8 +334,6 @@ func (s *Server) refreshPreview(msgID int64) {
 		b, _ := json.Marshal(next)
 		stored = string(b)
 	}
-	// Only write if the preview is still what we started from: a removal (or
-	// another refresh) that landed while we were fetching wins.
 	res, err := s.db.Exec(
 		`UPDATE messages SET preview = NULLIF(?, '') WHERE id = ? AND COALESCE(preview, '') = ?`,
 		stored, msgID, raw.String,
@@ -417,10 +377,6 @@ func (s *Server) loadMessage(msgID int64) (m Message, ok bool) {
 
 var errNoPreview = errors.New("no preview")
 
-// removePreview deletes the card from a message its author owns. The link is
-// remembered as "none" so the same link is not fetched again on a later edit,
-// and the cached thumbnail is deleted along with it. It returns the message's
-// channel for notification.
 func (s *Server) removePreview(msgID, userID int64) (channelID int64, err error) {
 	var raw sql.NullString
 	if err := s.db.QueryRow(
@@ -458,7 +414,6 @@ func (s *Server) handleDeletePreview(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "message not found"})
 		return
 	case errors.Is(err, errNoPreview):
-		// Already gone: nothing to do, and the caller's goal is met.
 	case err != nil:
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return

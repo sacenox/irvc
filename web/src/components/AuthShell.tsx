@@ -1,6 +1,5 @@
 import type { FormEventHandler, ReactNode } from "react";
 
-// AuthShell is the chrome shared by sign-in and invite claim.
 export default function AuthShell({
   subtitle,
   onSubmit,

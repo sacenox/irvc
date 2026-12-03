@@ -4,4 +4,5 @@ export { Menu, MenuCheckboxItem, MenuGroup, MenuItem, MenuLabel, MenuSeparator }
 export { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "./Popover";
 export { Slider } from "./Slider";
 export { Toggle } from "./Toggle";
-export { Dot, VoiceMarks, Section, Spinner, Centered } from "./Misc";
+export { Dot, VoiceMarks, Spinner } from "./Status";
+export { Section, Centered } from "./Layout";

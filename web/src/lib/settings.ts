@@ -1,9 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { GroupMention } from "./types";
 
-// "normal" is our own pinned 16px default. "default" means the browser's root
-// font size, which the user may have changed. Old stored "default" values are
-// intentionally left as-is (no migration).
 export type FontSize = "default" | "normal" | "large";
 
 export type ScreenShareQuality = "720p" | "1080p";
@@ -62,8 +59,6 @@ export const defaultSettings: Settings = {
 
 const key = "irvc.settings";
 
-// Text size is a document-level preference, applied on the root element so
-// every rem-based size follows it. "default" leaves the browser's root size.
 const fontSizes: Record<FontSize, string> = { default: "", normal: "16px", large: "18px" };
 
 function load(): Settings {
@@ -74,8 +69,6 @@ function load(): Settings {
   }
 }
 
-// useSettings persists voice + UI preferences to localStorage. The empty
-// deviceId means "system default" for both mic and speaker.
 export function useSettings() {
   const [settings, setSettings] = useState<Settings>(load);
 

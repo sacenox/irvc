@@ -145,8 +145,6 @@ func (s *Server) handleChannels(c *gin.Context) {
 	c.JSON(http.StatusOK, channels)
 }
 
-// handleMarkRead advances the caller's read cursor for a channel to the latest
-// message, clearing its unread count for every device they use.
 func (s *Server) handleMarkRead(c *gin.Context) {
 	channelID, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {
@@ -356,11 +354,8 @@ func (s *Server) checkOwnMessage(c *gin.Context, msgID, userID int64) bool {
 	return false
 }
 
-// messagePage is how many messages a page of history holds.
 const messagePage = 100
 
-// handleMessages returns a page of history, newest page by default. ?before=<id>
-// asks for the page just older than that message.
 func (s *Server) handleMessages(c *gin.Context) {
 	channelID, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {
@@ -371,7 +366,6 @@ func (s *Server) handleMessages(c *gin.Context) {
 	if !s.checkTextOrDM(c, channelID, user.ID) {
 		return
 	}
-	// Without a cursor, anything above every id: the newest page.
 	before, _ := strconv.ParseInt(c.Query("before"), 10, 64)
 	if before <= 0 {
 		before = math.MaxInt64
@@ -392,12 +386,10 @@ func (s *Server) handleMessages(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
 	}
-	// The extra row only says whether another page exists.
 	hasMore := len(messages) > messagePage
 	if hasMore {
 		messages = messages[:messagePage]
 	}
-	// reverse to chronological order
 	for i, j := 0, len(messages)-1; i < j; i, j = i+1, j-1 {
 		messages[i], messages[j] = messages[j], messages[i]
 	}
@@ -407,8 +399,6 @@ func (s *Server) handleMessages(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"messages": messages, "hasMore": hasMore})
 }
 
-// handlePins lists a channel's pinned messages, oldest first, so the sidebar
-// reads like the channel itself.
 func (s *Server) handlePins(c *gin.Context) {
 	channelID, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {
@@ -443,8 +433,6 @@ func (s *Server) handlePins(c *gin.Context) {
 	c.JSON(http.StatusOK, messages)
 }
 
-// handlePinMessage pins a message so it stays reachable from the channel's
-// pinned sidebar even after it pages out of the history.
 func (s *Server) handlePinMessage(c *gin.Context) {
 	msgID, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {
@@ -525,8 +513,6 @@ func scanMessages(rows *sql.Rows) ([]Message, error) {
 	return messages, rows.Err()
 }
 
-// attachReactions fills in reactions for a whole page with one query, rather
-// than one per message.
 func (s *Server) attachReactions(msgs []Message) {
 	if len(msgs) == 0 {
 		return
@@ -590,8 +576,6 @@ type sendMessageRequest struct {
 	ThreadRootID int64  `json:"threadRootId,omitempty"`
 }
 
-// checkBody rejects empty bodies and ones over the size cap, replying with the
-// reason. The composer has no copy of the cap, so the toast shows this message.
 func checkBody(c *gin.Context, body string) bool {
 	if body == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid message"})

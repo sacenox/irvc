@@ -10,8 +10,6 @@ import (
 	"time"
 )
 
-// A card that appears after a message was sent must reach connected clients
-// as an edit event carrying the preview.
 func TestRefreshPreviewBroadcasts(t *testing.T) {
 	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
@@ -41,9 +39,6 @@ func TestRefreshPreviewBroadcasts(t *testing.T) {
 	}
 }
 
-// Only the author can remove a card; removal sticks (the same link is not
-// fetched again), deletes the cached thumbnail, and a slow fetch that finishes
-// afterwards cannot bring the card back.
 func TestRemovePreview(t *testing.T) {
 	hits := 0
 	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

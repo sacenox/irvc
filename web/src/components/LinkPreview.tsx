@@ -12,9 +12,6 @@ const host = (url: string) => {
   }
 };
 
-// LinkPreview is the Open Graph card for a message's first link. The server
-// fetched it and cached the thumbnail, so nothing here contacts the linked site
-// until the user clicks through. The header toggles it, like the image header.
 export default function LinkPreview({
   preview,
   collapsed,
@@ -25,9 +22,7 @@ export default function LinkPreview({
   preview: Preview;
   collapsed: boolean;
   onToggle: () => void;
-  // Given only to the message's author: removes the card for everyone.
   onRemove?: () => void;
-  // The message is selected: keep the remove button showing without a hover.
   pinned?: boolean;
 }) {
   const site = preview.site || host(preview.url);
@@ -65,8 +60,6 @@ export default function LinkPreview({
             <div className="space-y-0.5 px-3 py-2">
               <div className="truncate text-[0.7rem] text-faint">{site}</div>
               {preview.title && (
-                // Skittles color when enabled (plain text color otherwise). Keyed on
-                // the URL, so it varies from card to card but is stable for a given link.
                 <div
                   className="line-clamp-2 text-sm font-medium text-fg"
                   style={{ color: userColor(preview.url, "var(--fg)") }}
@@ -85,8 +78,6 @@ export default function LinkPreview({
               size="sm"
               className={cn(
                 "text-danger hover:bg-danger/10 hover:text-danger",
-                // Shown while the row is hovered, selected or has keyboard focus;
-                // otherwise every card would carry an X.
                 pinned
                   ? "opacity-100"
                   : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100",

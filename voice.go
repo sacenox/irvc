@@ -31,7 +31,6 @@ type livekitClaims struct {
 	Video videoGrant `json:"video"`
 }
 
-// livekitToken builds a LiveKit access token (HS256 JWT) by hand.
 func livekitToken(apiKey, apiSecret, identity, name, room string) string {
 	now := time.Now()
 	claims := livekitClaims{

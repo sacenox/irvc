@@ -25,9 +25,6 @@ interface VoiceToken {
   room: string;
 }
 
-// beep plays a short tone for call roster changes (someone joined or left the
-// call you are in) and for an incoming DM ring. Web Audio needs no asset; it
-// unlocks on the click that joined the call.
 export function beep(freq: number) {
   const ctx = new AudioContext();
   ctx.resume().catch(() => {});
@@ -41,8 +38,6 @@ export function beep(freq: number) {
   osc.onended = () => ctx.close();
 }
 
-// dbfs computes the RMS level, in dBFS, of an analyser's latest time-domain
-// samples. Near-silence clamps toward -inf via the epsilon.
 function dbfs(analyser: AnalyserNode, buf: Float32Array<ArrayBuffer>): number {
   analyser.getFloatTimeDomainData(buf);
   let sum = 0;
@@ -50,10 +45,6 @@ function dbfs(analyser: AnalyserNode, buf: Float32Array<ArrayBuffer>): number {
   return 20 * Math.log10(Math.sqrt(sum / buf.length) + 1e-8);
 }
 
-// A hard gate that keeps the microphone silent while its level is below the
-// user's threshold, so room noise and keyboard clatter are not transmitted.
-// The threshold lives in a ref, so the slider takes effect without republishing
-// the track. `level` reports dBFS for the settings meter.
 interface MicGate {
   processor: TrackProcessor<Track.Kind.Audio, AudioProcessorOptions>;
   threshold: { current: number };
@@ -103,9 +94,6 @@ function micGate(): MicGate {
   return { processor, threshold, level: () => state.level };
 }
 
-// useMicPreview opens the microphone on its own so the settings meter works
-// before joining a call. It returns a dBFS level getter. Nothing is published
-// or played; the stream exists only for metering.
 export function useMicPreview(settings: Settings, enabled: boolean): () => number {
   const level = useRef(-100);
   const settingsRef = useRef(settings);
@@ -150,15 +138,11 @@ export function useMicPreview(settings: Settings, enabled: boolean): () => numbe
       ctx?.close();
       level.current = -100;
     };
-    // Restart on the device the user actually selected; other processing
-    // toggles shift the level only slightly and should not re-prompt.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, settings.micDeviceId]);
 
   return useCallback(() => level.current, []);
 }
 
-// capture maps our settings to LiveKit/browser microphone constraints.
 function capture(s: Settings): AudioCaptureOptions {
   return {
     echoCancellation: s.echoCancellation,
@@ -173,8 +157,6 @@ function publish(s: Settings) {
   return { audioPreset: AudioPresets[s.audioPreset] };
 }
 
-// screenShare maps the quality setting to a capture resolution and encoding.
-// The simulcast layers are ordered low to high, below the preset's own layer.
 const screenSharePresets = {
   "720p": ScreenSharePresets.h720fps30,
   "1080p": ScreenSharePresets.h1080fps30,
@@ -195,9 +177,6 @@ function screenShare(s: Settings): [ScreenShareCaptureOptions, TrackPublishOptio
   ];
 }
 
-// A Share is a screen-share publication, ours or a peer's. LiveKit models it as
-// a track on a participant rather than a participant, so the sidebar synthesizes
-// one row per share.
 export interface Share {
   id: string;
   name: string;
@@ -224,7 +203,6 @@ function sharesOf(room: Room): Share[] {
   return shares;
 }
 
-// A camera publication, ours or a peer's, in a DM video call.
 export interface Camera {
   id: string;
   name: string;
@@ -255,8 +233,6 @@ function camerasOf(room: Room): Camera[] {
   return cameras;
 }
 
-// micSignature identifies the applied capture + encoding config, so live
-// changes can be detected without republishing on every render.
 function micSignature(s: Settings): string {
   return JSON.stringify([
     s.echoCancellation,
@@ -270,9 +246,6 @@ function micSignature(s: Settings): string {
 
 export type VoiceStatus = "idle" | "connecting" | "live" | "error";
 
-// VoiceState is what we tell the server about our own call: which channel we
-// are in (0 for none) and whether we can hear or be heard. It drives the mute
-// and deafen markers everyone else sees in their roster.
 export interface VoiceState {
   channelId: number;
   muted: boolean;
@@ -299,10 +272,6 @@ export interface Voice {
   micLevel: () => number;
 }
 
-// useVoice owns the single LiveKit connection for the session so it survives
-// switching panes. Chat holds it and passes it to the sidebar controls.
-// Voice settings are read from a ref so `join` always uses the latest values,
-// while live changes (device, processing, quality) are applied via effects.
 export function useVoice(settings: Settings, onVoice?: (state: VoiceState) => void): Voice {
   const [channel, setChannel] = useState<Channel | null>(null);
   const [status, setStatus] = useState<VoiceStatus>("idle");
@@ -388,8 +357,6 @@ export function useVoice(settings: Settings, onVoice?: (state: VoiceState) => vo
           el.muted = settingsRef.current.deafened;
           audioRef.current.push(el);
         });
-        // Screen shares surface as a track on a participant, so every event that
-        // can add or drop one — publish, subscribe, unpublish — resyncs the rows.
         for (const ev of [
           RoomEvent.TrackPublished,
           RoomEvent.TrackUnpublished,
@@ -414,13 +381,9 @@ export function useVoice(settings: Settings, onVoice?: (state: VoiceState) => vo
           room.disconnect();
           return;
         }
-        // Existing participants fired ParticipantConnected during connect; only
-        // later connect/disconnect events should beep.
         readyRef.current = true;
         const mic = await room.localParticipant.setMicrophoneEnabled(true, capture(s), publish(s));
         if (mic?.audioTrack) await mic.audioTrack.setProcessor(gate.processor);
-        // A DM call is a video call: publish the camera too, falling back to
-        // audio only if the camera is unavailable or denied.
         if (c.type === "dm") {
           await room.localParticipant
             .setCameraEnabled(true)
@@ -442,8 +405,6 @@ export function useVoice(settings: Settings, onVoice?: (state: VoiceState) => vo
     [leave, gate],
   );
 
-  // Apply mic device / processing / quality changes to a live call. LiveKit
-  // only honours new options on publish, so the mic track is republished.
   useEffect(() => {
     const room = roomRef.current;
     if (!room || status !== "live") return;
@@ -463,8 +424,6 @@ export function useVoice(settings: Settings, onVoice?: (state: VoiceState) => vo
     })().catch((err) => setError((err as Error).message));
   }, [settings, status, gate]);
 
-  // Report our own call state whenever any of it changes: joining, leaving,
-  // muting, deafening. The server rebroadcasts it as presence.
   useEffect(() => {
     onVoiceRef.current?.({
       channelId: channel?.id ?? 0,
@@ -473,14 +432,12 @@ export function useVoice(settings: Settings, onVoice?: (state: VoiceState) => vo
     });
   }, [channel, muted, settings.deafened]);
 
-  // Speaker changes route through setSinkId on browsers that support it.
   useEffect(() => {
     const room = roomRef.current;
     if (!room || status !== "live" || !settings.speakerDeviceId) return;
     room.switchActiveDevice("audiooutput", settings.speakerDeviceId).catch(() => {});
   }, [settings.speakerDeviceId, status]);
 
-  // Deafen mutes all remote audio locally, without affecting the server.
   useEffect(() => {
     audioRef.current.forEach((el) => {
       el.muted = settings.deafened;
@@ -499,7 +456,6 @@ export function useVoice(settings: Settings, onVoice?: (state: VoiceState) => vo
     const room = roomRef.current;
     if (!room) return;
     const next = !cameraOn;
-    // A denied camera stays off; do not claim it is on.
     await room.localParticipant.setCameraEnabled(next).then(
       () => setCameraOn(next),
       () => setCameraOn(false),
@@ -514,7 +470,6 @@ export function useVoice(settings: Settings, onVoice?: (state: VoiceState) => vo
     try {
       await room.localParticipant.setScreenShareEnabled(!on, capture, publishOptions);
     } catch (err) {
-      // Dismissing the picker rejects with NotAllowedError; that is not a fault.
       if ((err as Error).name !== "NotAllowedError") setError((err as Error).message);
     }
     setShares(sharesOf(room));

@@ -11,7 +11,6 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [showJoin, setShowJoin] = useState(window.location.pathname === "/join");
-  // Applied here too so the logged-out screens follow the text size preference.
   useSettings();
 
   useEffect(() => {
