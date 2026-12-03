@@ -7,7 +7,8 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
-import { CornerDownRight, Film, ImagePlus, SendHorizontal, Smile, X } from "lucide-react";
+import { CornerDownRight, Film, ImagePlus, SendHorizontal, Smile, Upload, X } from "lucide-react";
+import { cn } from "cn";
 import { Textarea as SdkTextarea } from "@ui-sdk/react/textarea";
 import {
   TriggerMenu,
@@ -58,10 +59,20 @@ export default function Composer({
   const [body, setBody] = useState("");
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [picker, setPicker] = useState<{ gifs: Gif[]; query: string } | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [uploadState, setUploadState] = useState<{
+    filename: string;
+    index: number;
+    total: number;
+    percent: number;
+  } | null>(null);
   const [triggerMenu] = useState(() => createTriggerMenuController());
+  const rootRef = useRef<HTMLDivElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const gifReq = useRef(0);
+  const dragDepth = useRef(0);
+  const uploadRun = useRef(0);
 
   useEffect(() => {
     if (replyTo) textarea.current?.focus();
@@ -171,15 +182,27 @@ export default function Composer({
     /\.(png|jpe?g|gif|webp|mp4|webm)$/i.test(f.name);
 
   async function attach(files: File[]) {
+    const targets = files.filter(media);
+    if (targets.length === 0) return;
+    const run = ++uploadRun.current;
     const failed: string[] = [];
-    for (const f of files) {
-      if (!media(f)) continue;
-      try {
-        const { url } = await upload(f);
-        insert(`![${f.name}](${url})\n`);
-      } catch (e) {
-        failed.push(e instanceof Error ? e.message : "could not upload");
+    try {
+      for (let i = 0; i < targets.length; i++) {
+        const f = targets[i];
+        setUploadState({ filename: f.name, index: i + 1, total: targets.length, percent: 0 });
+        try {
+          const { url } = await upload(f, (percent) => {
+            if (uploadRun.current === run) {
+              setUploadState({ filename: f.name, index: i + 1, total: targets.length, percent });
+            }
+          });
+          insert(`![${f.name}](${url})\n`);
+        } catch (e) {
+          failed.push(e instanceof Error ? e.message : "could not upload");
+        }
       }
+    } finally {
+      if (uploadRun.current === run) setUploadState(null);
     }
     if (failed.length === 1) toast(failed[0]);
     else if (failed.length > 1) toast(`${failed.length} uploads failed: ${failed[0]}`);
@@ -254,21 +277,119 @@ export default function Composer({
   const attachRef = useRef(attach);
   attachRef.current = attach;
   useEffect(() => {
-    if (threadRootId) return;
-    const files = (e: DragEvent) => e.dataTransfer?.types.includes("Files") ?? false;
+    const hasFiles = (e: DragEvent) => {
+      const dt = e.dataTransfer;
+      if (!dt) return false;
+      if (dt.types && Array.from(dt.types).includes("Files")) return true;
+      return dt.files.length > 0;
+    };
+    const inThread = (target: EventTarget | null) =>
+      target instanceof Element && target.closest('aside[aria-label="thread"]') !== null;
+    const reset = () => {
+      dragDepth.current = 0;
+      setDragging(false);
+    };
+
+    if (threadRootId) {
+      const scope =
+        rootRef.current?.closest('aside[aria-label="thread"]') ?? rootRef.current;
+      if (!scope) return;
+      const onDragEnter = (e: Event) => {
+        const ev = e as DragEvent;
+        if (!hasFiles(ev)) return;
+        ev.preventDefault();
+        dragDepth.current++;
+        setDragging(true);
+      };
+      const onDragOver = (e: Event) => {
+        const ev = e as DragEvent;
+        if (!hasFiles(ev)) return;
+        ev.preventDefault();
+        if (dragDepth.current === 0) {
+          dragDepth.current = 1;
+          setDragging(true);
+        }
+      };
+      const onDragLeave = (e: Event) => {
+        const ev = e as DragEvent;
+        if (!hasFiles(ev)) return;
+        dragDepth.current = Math.max(0, dragDepth.current - 1);
+        if (dragDepth.current === 0) setDragging(false);
+      };
+      const onDrop = (e: Event) => {
+        const ev = e as DragEvent;
+        if (!hasFiles(ev)) return;
+        ev.preventDefault();
+        reset();
+        attachRef.current([...(ev.dataTransfer?.files ?? [])]);
+      };
+      scope.addEventListener("dragenter", onDragEnter);
+      scope.addEventListener("dragover", onDragOver);
+      scope.addEventListener("dragleave", onDragLeave);
+      scope.addEventListener("drop", onDrop);
+      window.addEventListener("dragend", reset);
+      window.addEventListener("blur", reset);
+      return () => {
+        scope.removeEventListener("dragenter", onDragEnter);
+        scope.removeEventListener("dragover", onDragOver);
+        scope.removeEventListener("dragleave", onDragLeave);
+        scope.removeEventListener("drop", onDrop);
+        window.removeEventListener("dragend", reset);
+        window.removeEventListener("blur", reset);
+      };
+    }
+
+    const onDragEnter = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      if (inThread(e.target)) {
+        reset();
+        return;
+      }
+      e.preventDefault();
+      dragDepth.current++;
+      setDragging(true);
+    };
     const onDragOver = (e: DragEvent) => {
-      if (files(e)) e.preventDefault();
+      if (!hasFiles(e)) return;
+      if (inThread(e.target)) {
+        reset();
+        return;
+      }
+      e.preventDefault();
+      if (dragDepth.current === 0) {
+        dragDepth.current = 1;
+        setDragging(true);
+      }
+    };
+    const onDragLeave = (e: DragEvent) => {
+      if (!hasFiles(e) || inThread(e.target)) return;
+      if (e.relatedTarget === null) {
+        reset();
+        return;
+      }
+      dragDepth.current = Math.max(0, dragDepth.current - 1);
+      if (dragDepth.current === 0) setDragging(false);
     };
     const onDrop = (e: DragEvent) => {
-      if (!files(e)) return;
+      if (!hasFiles(e)) return;
+      reset();
+      if (inThread(e.target)) return;
       e.preventDefault();
       attachRef.current([...(e.dataTransfer?.files ?? [])]);
     };
+    window.addEventListener("dragenter", onDragEnter);
     window.addEventListener("dragover", onDragOver);
+    window.addEventListener("dragleave", onDragLeave);
     window.addEventListener("drop", onDrop);
+    window.addEventListener("dragend", reset);
+    window.addEventListener("blur", reset);
     return () => {
+      window.removeEventListener("dragenter", onDragEnter);
       window.removeEventListener("dragover", onDragOver);
+      window.removeEventListener("dragleave", onDragLeave);
       window.removeEventListener("drop", onDrop);
+      window.removeEventListener("dragend", reset);
+      window.removeEventListener("blur", reset);
     };
   }, [threadRootId]);
 
@@ -277,7 +398,7 @@ export default function Composer({
     `message ${{ text: "#", voice: "", dm: "@", group: "" }[channel.type]}${channel.name}`;
 
   return (
-    <div className="relative shrink-0 px-2 pt-1 pb-2 md:px-3 md:pb-3">
+    <div ref={rootRef} className="relative shrink-0 px-2 pt-1 pb-2 md:px-3 md:pb-3">
       {replyTo && (
         <div className="mb-1 flex items-center gap-1.5 rounded-md border border-line bg-surface px-2.5 py-1 text-xs">
           <CornerDownRight size={13} className="shrink-0 text-faint" />
@@ -301,14 +422,55 @@ export default function Composer({
           </IconButton>
         </div>
       )}
+      {uploadState && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="mb-1 rounded-md border border-line bg-raised px-2.5 py-1.5 text-xs"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="min-w-0 truncate text-muted">
+              uploading {uploadState.filename}
+              {uploadState.total > 1 ? ` (${uploadState.index}/${uploadState.total})` : ""}
+            </span>
+            <span className="shrink-0 tabular-nums text-faint">{uploadState.percent}%</span>
+          </div>
+          <div
+            role="progressbar"
+            aria-label="upload progress"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={uploadState.percent}
+            className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-surface"
+          >
+            <div
+              className="h-full rounded-full bg-accent transition-[width] duration-75"
+              style={{ width: `${uploadState.percent}%` }}
+            />
+          </div>
+        </div>
+      )}
       <TriggerMenu controller={triggerMenu} triggers={triggers} autoHighlight loop>
         <form
           onSubmit={(e: FormEvent) => {
             e.preventDefault();
             send();
           }}
-          className="flex items-end gap-1.5 rounded-lg border border-line bg-raised p-1.5 focus-within:border-accent"
+          className={cn(
+            "relative flex items-end gap-1.5 rounded-lg border p-1.5 transition-colors focus-within:border-accent",
+            dragging ? "border-dashed border-accent bg-accent/5" : "border-line bg-raised",
+          )}
         >
+          {dragging && (
+            <div
+              role="status"
+              className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-1.5 rounded-lg text-xs font-medium text-accent"
+            >
+              <Upload size={14} aria-hidden="true" />
+              <span>drop to upload</span>
+            </div>
+          )}
+          <div className={cn("flex w-full items-end gap-1.5", dragging && "opacity-15")}>
           <input
             ref={file}
             type="file"
@@ -418,6 +580,7 @@ export default function Composer({
           >
             <SendHorizontal />
           </Button>
+          </div>
         </form>
         <div className="sr-only">
           <TriggerMenuStatus />
