@@ -75,7 +75,7 @@ export default function MessageList({
 }) {
   const list = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
-  const pinned = useRef(0);
+  const pinned = useRef<number | null>(null);
   const gap = useRef(0);
 
   const measure = () => {
@@ -102,7 +102,7 @@ export default function MessageList({
       id < head.current &&
       messages.some((m) => m.id === head.current);
     if (older) {
-      el.scrollTop = el.scrollHeight - el.clientHeight - gap.current;
+      el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight - gap.current);
       pinned.current = el.scrollTop;
     } else pin();
     head.current = id;
@@ -125,25 +125,33 @@ export default function MessageList({
       pin();
       loadOlder();
     });
-    ro.observe(el.firstElementChild ?? el);
+    ro.observe(el);
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    const onMedia = () => pin();
     const onScroll = () => {
-      if (el.scrollTop !== pinned.current) {
-        stick.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 2;
+      const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 4;
+      if (pinned.current === null || Math.abs(el.scrollTop - pinned.current) > 1.5) {
+        stick.current = atBottom;
+        if (!atBottom) pinned.current = null;
         measure();
       }
       loadOlder();
     };
     el.addEventListener("scroll", onScroll, { passive: true });
+    el.addEventListener("load", onMedia, true);
+    el.addEventListener("loadedmetadata", onMedia, true);
     return () => {
       ro.disconnect();
       el.removeEventListener("scroll", onScroll);
+      el.removeEventListener("load", onMedia, true);
+      el.removeEventListener("loadedmetadata", onMedia, true);
     };
   }, []);
 
   return (
     <div
       ref={list}
-      className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-2 [scrollbar-gutter:stable]"
+      className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-2 [overflow-anchor:none] [scrollbar-gutter:stable]"
     >
       <div>
         {loadingOlder && (
@@ -161,6 +169,9 @@ export default function MessageList({
             !prev.body.startsWith("/me ") &&
             prev.username === m.username &&
             m.createdAt - prev.createdAt < 300;
+          const adjacentReply = Boolean(
+            m.replyTo && !m.replyTo.deleted && !newDay && prev && m.replyTo.id === prev.id,
+          );
           return (
             <Fragment key={m.id}>
               {newDay && <DaySeparator ts={m.createdAt} />}
@@ -168,6 +179,7 @@ export default function MessageList({
                 message={m}
                 action={action}
                 grouped={grouped}
+                adjacentReply={adjacentReply}
                 username={username}
                 mentioned={mentions(m, username, mutedMentions)}
                 active={activeId === m.id}
@@ -210,6 +222,7 @@ function Row({
   message: m,
   action,
   grouped,
+  adjacentReply,
   username,
   mentioned,
   active,
@@ -233,6 +246,7 @@ function Row({
   message: Message;
   action: string | null;
   grouped: boolean;
+  adjacentReply: boolean;
   username: string;
   mentioned: boolean;
   active: boolean;
@@ -292,9 +306,12 @@ function Row({
 
   const chips = [...chipsOf(m.reactions)].filter(([, who]) => who.length > 0);
 
+  const isReply = Boolean(m.replyTo);
+
   return (
     <div
       data-msg-id={m.id}
+      data-reply={isReply ? (adjacentReply ? "adjacent" : "quoted") : undefined}
       onClick={(e) => {
         if (!window.getSelection()?.isCollapsed) return;
         if ((e.target as HTMLElement).closest("a,button,video")) return;
@@ -302,11 +319,21 @@ function Row({
       }}
       className={cn(
         "group relative flex gap-2 px-3 py-0.5 transition-colors md:px-4",
-        mentioned ? "bg-accent/10" : (active || highlighted) && "bg-raised",
+        isReply && "py-1",
+        mentioned
+          ? "bg-accent/10"
+          : active || highlighted
+            ? "bg-raised"
+            : isReply && "bg-surface/55",
       )}
     >
-      <div className="min-w-0 flex-1">
-        {m.replyTo && (
+      <div
+        className={cn(
+          "min-w-0 flex-1",
+          isReply && "ml-2 border-l-2 border-line pl-2.5 md:ml-3 md:pl-3",
+        )}
+      >
+        {m.replyTo && !adjacentReply && (
           <div className="flex items-center gap-1.5 pb-0.5 text-xs text-faint">
             <CornerDownRight size={12} className="shrink-0" />
             {m.replyTo.deleted ? (
@@ -330,6 +357,17 @@ function Row({
         )}
         {!grouped && (
           <div className="flex items-baseline gap-2">
+            {adjacentReply && m.replyTo && (
+              <button
+                type="button"
+                aria-label={`reply to ${m.replyTo.username ?? "previous message"}`}
+                title={`Replying to ${m.replyTo.username ?? "previous message"}`}
+                onClick={() => onJumpTo?.(m.replyTo!.id)}
+                className="inline-flex shrink-0 items-center self-center text-faint hover:text-fg"
+              >
+                <CornerDownRight size={12} />
+              </button>
+            )}
             <span
               className="text-sm font-medium text-accent"
               style={{ color: userColor(m.username, "var(--accent)") }}

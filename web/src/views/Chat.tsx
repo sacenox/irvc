@@ -133,8 +133,13 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
   const [selected, setSelected] = useState<Channel | null>(null);
   const [users, setUsers] = useState<UserSummary[]>([]);
   const [online, setOnline] = useState<Set<string>>(new Set());
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [hasMore, setHasMore] = useState(false);
+  const [feed, setFeed] = useState<{
+    channelId: number | null;
+    messages: Message[];
+    hasMore: boolean;
+  }>({ channelId: null, messages: [], hasMore: false });
+  const messages = selected && feed.channelId === selected.id ? feed.messages : [];
+  const hasMore = selected && feed.channelId === selected.id ? feed.hasMore : false;
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [unread, setUnread] = useState<Record<number, number>>({});
   const [collapsed, setCollapsed] = useState<Set<number>>(loadCollapsed);
@@ -160,8 +165,6 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
   const [sidebarOpen, setSidebarOpen] = useState(desktop.current);
   const selectedId = useRef<number | null>(null);
   const loaded = useRef<number | null>(null);
-  const oldestId = useRef<number | null>(null);
-  oldestId.current = messages[0]?.id ?? null;
   const paging = useRef(false);
   const rangRef = useRef<number | null>(null);
   const voiceState = useRef<VoiceState>({ channelId: 0, muted: false, deafened: false });
@@ -262,13 +265,19 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
         if (selectedId.current !== id) return;
         const same = loaded.current === id;
         loaded.current = id;
-        const keptOlder =
-          same &&
-          page.messages.length > 0 &&
-          oldestId.current !== null &&
-          oldestId.current < page.messages[0].id;
-        setMessages((prev) => mergeMessages(prev, page.messages, same));
-        if (!keptOlder) setHasMore(page.hasMore);
+        setFeed((prev) => {
+          const prevMessages = prev.channelId === id ? prev.messages : [];
+          const keptOlder =
+            same &&
+            page.messages.length > 0 &&
+            prevMessages.length > 0 &&
+            prevMessages[0].id < page.messages[0].id;
+          return {
+            channelId: id,
+            messages: mergeMessages(prevMessages, page.messages, same),
+            hasMore: keptOlder ? prev.hasMore : page.hasMore,
+          };
+        });
       })
       .catch(() => {});
     api<Message[]>(`/channels/${id}/pins`)
@@ -353,20 +362,25 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
         if (msg.channelId === selectedId.current) {
           if (ev.type === "message") {
             if (rootId) {
-              setMessages((prev) =>
-                prev.map((m) => {
-                  if (m.id !== rootId) return m;
-                  const existing = m.threadUsers ?? [];
-                  const nextUsers = existing.includes(msg.username)
-                    ? existing
-                    : [msg.username, ...existing].slice(0, 3);
-                  return {
-                    ...m,
-                    threadCount: (m.threadCount ?? 0) + 1,
-                    threadLastAt: msg.createdAt,
-                    threadUsers: nextUsers,
-                  };
-                }),
+              setFeed((prev) =>
+                prev.channelId !== msg.channelId
+                  ? prev
+                  : {
+                      ...prev,
+                      messages: prev.messages.map((m) => {
+                        if (m.id !== rootId) return m;
+                        const existing = m.threadUsers ?? [];
+                        const nextUsers = existing.includes(msg.username)
+                          ? existing
+                          : [msg.username, ...existing].slice(0, 3);
+                        return {
+                          ...m,
+                          threadCount: (m.threadCount ?? 0) + 1,
+                          threadLastAt: msg.createdAt,
+                          threadUsers: nextUsers,
+                        };
+                      }),
+                    },
               );
               setThread((t) =>
                 t && t.root.id === rootId
@@ -379,7 +393,14 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
                   : t,
               );
             } else {
-              setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
+              setFeed((prev) => {
+                if (prev.channelId !== msg.channelId) {
+                  return { channelId: msg.channelId, messages: [msg], hasMore: false };
+                }
+                return prev.messages.some((m) => m.id === msg.id)
+                  ? prev
+                  : { ...prev, messages: [...prev.messages, msg] };
+              });
             }
           } else if (ev.type === "message_edit") {
             const excerpt = msg.body.replace(/\s+/g, " ");
@@ -394,7 +415,11 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
                 t && t.root.id === rootId ? { ...t, replies: t.replies.map(patchReply) } : t,
               );
             } else {
-              setMessages((prev) => prev.map(patchReply));
+              setFeed((prev) =>
+                prev.channelId !== msg.channelId
+                  ? prev
+                  : { ...prev, messages: prev.messages.map(patchReply) },
+              );
               setPins((prev) => prev.map(patchReply));
               setThread((t) =>
                 t && t.root.id === msg.id
@@ -407,12 +432,17 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
             const markDeletedReply = (m: Message): Message =>
               m.replyTo?.id === deletedId ? { ...m, replyTo: { id: deletedId, deleted: true } } : m;
             if (rootId) {
-              setMessages((prev) =>
-                prev.map((m) =>
-                  m.id === rootId
-                    ? { ...m, threadCount: Math.max(0, (m.threadCount ?? 1) - 1) }
-                    : m,
-                ),
+              setFeed((prev) =>
+                prev.channelId !== msg.channelId
+                  ? prev
+                  : {
+                      ...prev,
+                      messages: prev.messages.map((m) =>
+                        m.id === rootId
+                          ? { ...m, threadCount: Math.max(0, (m.threadCount ?? 1) - 1) }
+                          : m,
+                      ),
+                    },
               );
               setThread((t) =>
                 t && t.root.id === rootId
@@ -424,7 +454,16 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
               );
               setThreadReplyTo((r) => (r?.id === deletedId ? null : r));
             } else {
-              setMessages((prev) => prev.filter((m) => m.id !== deletedId).map(markDeletedReply));
+              setFeed((prev) =>
+                prev.channelId !== msg.channelId
+                  ? prev
+                  : {
+                      ...prev,
+                      messages: prev.messages
+                        .filter((m) => m.id !== deletedId)
+                        .map(markDeletedReply),
+                    },
+              );
               setPins((prev) => prev.filter((m) => m.id !== deletedId).map(markDeletedReply));
               setReplyTo((r) => (r?.id === deletedId ? null : r));
               setThread((t) => (t && t.root.id === deletedId ? null : t));
@@ -577,15 +616,13 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
     setPins([]);
     setShowPins(false);
     if (!isChat(selected)) {
-      setMessages([]);
-      setHasMore(false);
+      setFeed({ channelId: null, messages: [], hasMore: false });
       return;
     }
     const id = selected.id;
     loaded.current = null;
     paging.current = false;
-    setMessages([]);
-    setHasMore(false);
+    setFeed({ channelId: id, messages: [], hasMore: false });
     setLoadingOlder(false);
     syncChannel(id);
   }, [selected, syncChannel]);
@@ -606,8 +643,11 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
     try {
       const page = await api<MessagePage>(`/channels/${id}/messages?before=${before}`);
       if (selectedId.current !== id) return;
-      setMessages((prev) => [...page.messages, ...prev]);
-      setHasMore(page.hasMore);
+      setFeed((prev) =>
+        prev.channelId !== id
+          ? prev
+          : { ...prev, messages: [...page.messages, ...prev.messages], hasMore: page.hasMore },
+      );
     } catch {
     } finally {
       paging.current = false;

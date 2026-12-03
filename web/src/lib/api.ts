@@ -21,19 +21,41 @@ export async function gifs(query: string): Promise<{ url: string; preview: strin
   return gifs;
 }
 
-export async function upload(file: File): Promise<{ url: string }> {
-  const form = new FormData();
-  form.append("file", file);
-  const res = await fetch("/api/upload", {
-    method: "POST",
-    credentials: "same-origin",
-    body: form,
+export function upload(
+  file: File,
+  onProgress?: (percent: number) => void,
+): Promise<{ url: string }> {
+  return new Promise((resolve, reject) => {
+    const form = new FormData();
+    form.append("file", file);
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/upload");
+    xhr.withCredentials = true;
+    xhr.upload.onprogress = (e) => {
+      if (!onProgress || !e.lengthComputable || e.total <= 0) return;
+      onProgress(Math.min(100, Math.round((e.loaded / e.total) * 100)));
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          onProgress?.(100);
+          resolve(JSON.parse(xhr.responseText) as { url: string });
+        } catch {
+          reject(new Error("upload failed"));
+        }
+        return;
+      }
+      try {
+        const body = JSON.parse(xhr.responseText) as { error?: string };
+        reject(new Error(body.error ?? (xhr.statusText || "upload failed")));
+      } catch {
+        reject(new Error(xhr.statusText || "upload failed"));
+      }
+    };
+    xhr.onerror = () => reject(new Error("upload failed"));
+    xhr.onabort = () => reject(new Error("upload cancelled"));
+    xhr.send(form);
   });
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(body.error ?? "upload failed");
-  }
-  return res.json();
 }
 
 export async function fetchEmojis(): Promise<{ enabled: boolean; emojis: CustomEmoji[] }> {
