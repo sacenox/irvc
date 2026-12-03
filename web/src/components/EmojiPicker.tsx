@@ -60,8 +60,13 @@ export default function EmojiPicker({
   }, [query, category, custom, showCustom, hasCustom]);
 
   return (
-    <div className={cn("flex w-80 max-w-[calc(100vw-1rem)] flex-col overflow-hidden", className)}>
-      <div className="flex items-center gap-1.5 border-b border-line p-2">
+    <div
+      className={cn(
+        "flex h-80 max-h-[calc(100vh-5rem)] w-80 max-w-[calc(100vw-1rem)] flex-col overflow-hidden",
+        className,
+      )}
+    >
+      <div className="flex shrink-0 items-center gap-1.5 border-b border-line p-2">
         <TextInput
           autoFocus
           value={query}
@@ -89,7 +94,7 @@ export default function EmojiPicker({
           onValueChange={([next]) => {
             if (next) setCategory(next as "all" | EmojiCategory);
           }}
-          className="flex flex-wrap gap-1 border-b border-line px-2 py-1.5"
+          className="flex shrink-0 flex-wrap gap-1 border-b border-line px-2 py-1.5"
         >
           {categories.map((c) => (
             <Toggle
@@ -103,7 +108,7 @@ export default function EmojiPicker({
         </ToggleGroup>
       )}
 
-      <div className="grid max-h-56 grid-cols-8 gap-1 overflow-y-auto p-2">
+      <div className="grid min-h-0 flex-1 grid-cols-8 content-start gap-1 overflow-y-auto p-2">
         {items.length === 0 ? (
           <div className="col-span-8 py-6 text-center text-xs text-faint">no matching emojis</div>
         ) : (
