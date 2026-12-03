@@ -75,7 +75,7 @@ export default function MessageList({
 }) {
   const list = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
-  const pinned = useRef(0);
+  const pinned = useRef<number | null>(null);
   const gap = useRef(0);
 
   const measure = () => {
@@ -102,7 +102,7 @@ export default function MessageList({
       id < head.current &&
       messages.some((m) => m.id === head.current);
     if (older) {
-      el.scrollTop = el.scrollHeight - el.clientHeight - gap.current;
+      el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight - gap.current);
       pinned.current = el.scrollTop;
     } else pin();
     head.current = id;
@@ -125,25 +125,33 @@ export default function MessageList({
       pin();
       loadOlder();
     });
-    ro.observe(el.firstElementChild ?? el);
+    ro.observe(el);
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    const onMedia = () => pin();
     const onScroll = () => {
-      if (el.scrollTop !== pinned.current) {
-        stick.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 2;
+      const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 4;
+      if (pinned.current === null || Math.abs(el.scrollTop - pinned.current) > 1.5) {
+        stick.current = atBottom;
+        if (!atBottom) pinned.current = null;
         measure();
       }
       loadOlder();
     };
     el.addEventListener("scroll", onScroll, { passive: true });
+    el.addEventListener("load", onMedia, true);
+    el.addEventListener("loadedmetadata", onMedia, true);
     return () => {
       ro.disconnect();
       el.removeEventListener("scroll", onScroll);
+      el.removeEventListener("load", onMedia, true);
+      el.removeEventListener("loadedmetadata", onMedia, true);
     };
   }, []);
 
   return (
     <div
       ref={list}
-      className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-2 [scrollbar-gutter:stable]"
+      className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-2 [overflow-anchor:none] [scrollbar-gutter:stable]"
     >
       <div>
         {loadingOlder && (
