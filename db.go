@@ -153,6 +153,15 @@ func migrate(db *sql.DB) {
 	db.Exec(`CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_root_id, id)`)
 	db.Exec(`ALTER TABLE channels ADD COLUMN permanent INTEGER NOT NULL DEFAULT 0`)
 	db.Exec(`UPDATE channels SET permanent = 1 WHERE name = 'general' AND type IN ('text', 'voice')`)
+	for oldKey, newKey := range map[string]string{
+		"+1":    "👍",
+		"-1":    "👎",
+		"heart": "❤️",
+		"laugh": "😂",
+	} {
+		db.Exec(`UPDATE OR IGNORE reactions SET reaction = ? WHERE reaction = ?`, newKey, oldKey)
+		db.Exec(`DELETE FROM reactions WHERE reaction = ?`, oldKey)
+	}
 	var n int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM channels WHERE type IN ('text', 'voice')`).Scan(&n); err != nil {
 		log.Fatalf("count channels: %v", err)

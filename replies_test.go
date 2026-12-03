@@ -80,7 +80,7 @@ func TestMessageRepliesFlowAndValidation(t *testing.T) {
 		t.Fatalf("edit dropped replyTo: %+v", edited)
 	}
 
-	w = s.request(r, "ana", "POST", fmt.Sprintf("/api/messages/%d/reactions", rep.ID), `{"reaction":"+1"}`)
+	w = s.request(r, "ana", "POST", fmt.Sprintf("/api/messages/%d/reactions", rep.ID), `{"reaction":"👍"}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("react reply: %d %s", w.Code, w.Body.String())
 	}

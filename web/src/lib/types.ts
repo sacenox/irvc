@@ -20,8 +20,6 @@ export interface Channel {
   unread?: number;
 }
 
-export type BuiltInReaction = "+1" | "-1" | "heart" | "laugh";
-
 export type Reaction = string;
 
 export interface CustomEmoji {

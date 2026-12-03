@@ -724,13 +724,6 @@ func (s *Server) handleEditMessage(c *gin.Context) {
 	c.JSON(http.StatusOK, m)
 }
 
-var validReactions = map[string]bool{
-	"+1":    true,
-	"-1":    true,
-	"heart": true,
-	"laugh": true,
-}
-
 type reactionRequest struct {
 	Reaction string `json:"reaction"`
 }

@@ -141,13 +141,13 @@ func TestCustomEmojisAndExpandedReactions(t *testing.T) {
 	var msg Message
 	_ = json.Unmarshal(w.Body.Bytes(), &msg)
 
-	for _, okReaction := range []string{"+1", "🔥", "👍", ":shipit:", ":parrot:"} {
+	for _, okReaction := range []string{"👍", "👎", "🔥", "❤️", ":shipit:", ":parrot:"} {
 		w = s.request(r, "bob", "POST", fmt.Sprintf("/api/messages/%d/reactions", msg.ID), fmt.Sprintf(`{"reaction":%q}`, okReaction))
 		if w.Code != http.StatusOK {
 			t.Fatalf("reaction %q failed: %d %s", okReaction, w.Code, w.Body.String())
 		}
 	}
-	for _, badReaction := range []string{"", "hello", ":missing:", "a b", "<script>"} {
+	for _, badReaction := range []string{"", "+1", "heart", "hello", ":missing:", "a b", "<script>"} {
 		w = s.request(r, "bob", "POST", fmt.Sprintf("/api/messages/%d/reactions", msg.ID), fmt.Sprintf(`{"reaction":%q}`, badReaction))
 		if w.Code != http.StatusBadRequest {
 			t.Fatalf("bad reaction %q should 400, got %d", badReaction, w.Code)
@@ -176,5 +176,42 @@ func TestCustomEmojisAndExpandedReactions(t *testing.T) {
 	w = s.request(r, "bob", "POST", fmt.Sprintf("/api/messages/%d/reactions", msg.ID), `{"reaction":"🚀"}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("unicode reaction when custom disabled should still 200, got %d", w.Code)
+	}
+}
+
+func TestLegacyReactionMigration(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "migrate.db")
+	db := OpenDB(dbPath)
+	db.Exec(`INSERT INTO users (id, username, pass_hash, created_at) VALUES (1, 'ana', 'x', 0)`)
+	db.Exec(`INSERT INTO messages (id, channel_id, user_id, body, created_at) VALUES (1, 1, 1, 'hi', 0)`)
+	for _, r := range []string{"+1", "👍", "-1", "heart", "laugh"} {
+		db.Exec(`INSERT INTO reactions (message_id, user_id, reaction) VALUES (1, 1, ?)`, r)
+	}
+	db.Close()
+
+	reopened := OpenDB(dbPath)
+	defer reopened.Close()
+
+	rows, err := reopened.Query(`SELECT reaction FROM reactions WHERE message_id = 1 ORDER BY reaction`)
+	if err != nil {
+		t.Fatalf("query reactions: %v", err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var r string
+		if err := rows.Scan(&r); err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		got = append(got, r)
+	}
+	want := []string{"❤️", "👍", "👎", "😂"}
+	if len(got) != len(want) {
+		t.Fatalf("migrated reactions = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("migrated reactions = %v, want %v", got, want)
+		}
 	}
 }

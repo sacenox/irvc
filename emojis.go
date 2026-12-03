@@ -150,9 +150,6 @@ func isUnicodeEmoji(s string) bool {
 }
 
 func (s *Server) isValidReaction(key string) bool {
-	if validReactions[key] {
-		return true
-	}
 	if len(key) > 2 && strings.HasPrefix(key, ":") && strings.HasSuffix(key, ":") {
 		return s.hasCustomEmoji(key[1 : len(key)-1])
 	}

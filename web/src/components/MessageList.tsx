@@ -1,29 +1,14 @@
 import { Fragment, useEffect, useLayoutEffect, useRef } from "react";
-import {
-  CornerDownRight,
-  Heart,
-  Laugh,
-  MessageSquare,
-  MoreHorizontal,
-  ThumbsDown,
-  ThumbsUp,
-} from "lucide-react";
+import { CornerDownRight, MessageSquare, MoreHorizontal } from "lucide-react";
 import { cn } from "cn";
 import { IconButton, TextArea } from "@/ui";
 import { useEmojis } from "../lib/emoji";
 import { groupMentions } from "../lib/mentions";
-import type { BuiltInReaction, GroupMention, Message, Reaction } from "../lib/types";
+import type { GroupMention, Message, Reaction } from "../lib/types";
 import { Time, dayKey, formatDay } from "../lib/time";
 import LinkPreview from "./LinkPreview";
 import Markdown from "./Markdown";
 import { userColor } from "../lib/scheme";
-
-export const reactions: { key: BuiltInReaction; label: string; Icon: typeof ThumbsUp }[] = [
-  { key: "+1", label: "+1", Icon: ThumbsUp },
-  { key: "-1", label: "-1", Icon: ThumbsDown },
-  { key: "heart", label: "like", Icon: Heart },
-  { key: "laugh", label: "laugh", Icon: Laugh },
-];
 
 // How close to the top, in pixels, counts as asking for the page above.
 const topZone = 200;
@@ -421,7 +406,6 @@ function Row({
         {chips.length > 0 && (
           <div className="flex flex-wrap gap-1 pt-1 pl-5 md:pl-8">
             {chips.map(([key, who]) => {
-              const builtIn = reactions.find((r) => r.key === key);
               const customName =
                 key.startsWith(":") && key.endsWith(":") && key.length > 2 ? key.slice(1, -1) : "";
               const customEmoji =
@@ -439,9 +423,7 @@ function Row({
                   className={cn("chip", who.includes(username) && "chip-active")}
                 >
                   <span className="inline-flex size-3.5 shrink-0 items-center justify-center">
-                    {builtIn ? (
-                      <builtIn.Icon className="size-3" />
-                    ) : customEmoji ? (
+                    {customEmoji ? (
                       <img src={customEmoji.url} alt={key} className="size-3.5 object-contain" />
                     ) : (
                       <span className="text-[13px] leading-none">{key}</span>

@@ -15,7 +15,11 @@ import { Button, IconButton } from "@/ui";
 import type { EmojiItem } from "../lib/emoji";
 import type { Message, Reaction } from "../lib/types";
 import EmojiPicker from "./EmojiPicker";
-import { reactions } from "./MessageList";
+
+const quickReactions: { key: Reaction; label: string }[] = [
+  { key: "👍", label: "+1" },
+  { key: "👎", label: "-1" },
+];
 
 // MessageActions is the contextual popover for the selected message: tap the ⋯
 // on any message (or the row) and the actions float beside it, reachable on
@@ -98,7 +102,7 @@ export default function MessageActions({
       className="fixed z-40 flex w-max max-w-[calc(100vw-1rem)] flex-col gap-1"
     >
       <div className="flex flex-wrap items-center gap-1 rounded-lg border border-line bg-raised p-1.5 shadow-lg">
-        {reactions.map(({ key, label, Icon }) => (
+        {quickReactions.map(({ key, label }) => (
           <IconButton
             key={key}
             label={`react ${label}`}
@@ -106,7 +110,7 @@ export default function MessageActions({
             className="size-9"
             onClick={() => onReact(key)}
           >
-            <Icon />
+            <span className="text-base leading-none">{key}</span>
           </IconButton>
         ))}
         <IconButton
