@@ -350,8 +350,10 @@ function Row({
               value={editBody}
               onValueChange={onEditBody}
               onKeyDown={(e) => {
-                if (e.key === "Escape") onCancelEdit();
-                else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  onCancelEdit();
+                } else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   onSaveEdit();
                 }

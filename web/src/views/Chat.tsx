@@ -521,14 +521,28 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
     send(JSON.stringify({ type: "typing", channelId: selected.id }));
   }
 
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
+  const threadReplyRef = useRef(threadReplyTo);
+  threadReplyRef.current = threadReplyTo;
+
   useEffect(() => {
-    if (!thread || active || editing) return;
+    if (!thread) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setThread(null);
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing) return;
+      if (activeRef.current || editingRef.current) return;
+      if (threadReplyRef.current) {
+        setThreadReplyTo(null);
+        return;
+      }
+      setThread(null);
+      setThreadReplyTo(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, thread, editing]);
+  }, [thread]);
 
   useEffect(() => {
     selectedId.current = selected?.id ?? null;

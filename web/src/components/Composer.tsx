@@ -61,6 +61,7 @@ export default function Composer({
   const [triggerMenu] = useState(() => createTriggerMenuController());
   const textarea = useRef<HTMLTextAreaElement>(null);
   const file = useRef<HTMLInputElement>(null);
+  const gifReq = useRef(0);
 
   useEffect(() => {
     if (replyTo) textarea.current?.focus();
@@ -84,43 +85,41 @@ export default function Composer({
     return map;
   }, [customEmojis, showCustom]);
 
-  const triggers = useMemo<TriggerDefinition<string>[]>(() => {
-    const mentionItems: TriggerItem[] = [
-      ...new Set([...users.map((u) => u.username), ...groupMentions]),
-    ].map((name) => ({ value: name, label: name }));
+  const mentionItems = useMemo<TriggerItem[]>(
+    () =>
+      [...new Set([...users.map((u) => u.username), ...groupMentions])].map((name) => ({
+        value: name,
+        label: name,
+      })),
+    [users],
+  );
 
+  const emojiItems = useMemo<TriggerItem[]>(
+    () =>
+      [...emojiByKey.entries()].map(([key, item]) => ({
+        value: key,
+        label: item.name,
+        keywords: item.kind === "unicode" ? item.aliases : undefined,
+      })),
+    [emojiByKey],
+  );
+
+  const triggers = useMemo<TriggerDefinition<string>[]>(() => {
     const list: TriggerDefinition<string>[] = [
       {
         char: "@",
         pattern: /[\w-]/,
-        items: mentionItems,
-        filter: (item, query) => {
-          const q = query.toLowerCase();
-          return item.label.toLowerCase().startsWith(q) ? 1 : false;
-        },
+        filter: false,
         insert: (item) => `@${item.label} `,
       },
     ];
 
     if (emojiAutocomplete) {
-      const emojiItems: TriggerItem[] = [...emojiByKey.entries()].map(([key, item]) => ({
-        value: key,
-        label: item.name,
-        keywords: item.kind === "unicode" ? item.aliases : undefined,
-      }));
       list.push({
         char: ":",
         pattern: /[a-z0-9_+-]/i,
         maxLength: 32,
-        items: emojiItems,
-        filter: (item, query) => {
-          const q = query.trim().toLowerCase();
-          if (!q) return false;
-          const names = [item.label, ...(item.keywords ?? [])];
-          if (names.some((n) => n.toLowerCase().startsWith(q))) return 2;
-          if (names.some((n) => n.toLowerCase().includes(q))) return 1;
-          return false;
-        },
+        filter: false,
         insert: (item) => {
           const found = emojiByKey.get(item.value);
           if (!found) return `:${item.label}: `;
@@ -130,7 +129,29 @@ export default function Composer({
     }
 
     return list;
-  }, [users, emojiAutocomplete, emojiByKey]);
+  }, [emojiAutocomplete, emojiByKey]);
+
+  function suggestionsFor(trigger: string | null, query: string): TriggerItem[] {
+    if (trigger === "@") {
+      const q = query.toLowerCase();
+      return mentionItems
+        .filter((item) => item.label.toLowerCase().startsWith(q))
+        .slice(0, maxSuggestions);
+    }
+    if (trigger === ":") {
+      const q = query.trim().toLowerCase();
+      if (!q) return [];
+      const prefix: TriggerItem[] = [];
+      const contains: TriggerItem[] = [];
+      for (const item of emojiItems) {
+        const names = [item.label, ...(item.keywords ?? [])];
+        if (names.some((n) => n.toLowerCase().startsWith(q))) prefix.push(item);
+        else if (names.some((n) => n.toLowerCase().includes(q))) contains.push(item);
+      }
+      return [...prefix, ...contains].slice(0, maxSuggestions);
+    }
+    return [];
+  }
 
   function insert(text: string) {
     const el = textarea.current;
@@ -165,14 +186,21 @@ export default function Composer({
   }
 
   async function openGifs(query: string) {
+    const req = ++gifReq.current;
     try {
-      setPicker({ gifs: await gifs(query), query });
+      const found = await gifs(query);
+      if (gifReq.current === req) setPicker({ gifs: found, query });
     } catch {}
+  }
+
+  function closeGifs() {
+    gifReq.current++;
+    setPicker(null);
   }
 
   function pickGif(g: Gif) {
     insert(`![gif](${g.url})\n`);
-    setPicker(null);
+    closeGifs();
     textarea.current?.focus();
   }
 
@@ -328,20 +356,17 @@ export default function Composer({
           <Popover
             open={picker !== null}
             onOpenChange={(next) => {
-              if (!next) setPicker(null);
+              if (next) {
+                setShowEmojiPicker(false);
+                void openGifs("");
+              } else {
+                closeGifs();
+              }
             }}
           >
             <PopoverTrigger
               render={
-                <IconButton
-                  label="gif picker"
-                  size="sm"
-                  className="mb-0.5"
-                  onClick={() => {
-                    setShowEmojiPicker(false);
-                    openGifs("");
-                  }}
-                >
+                <IconButton label="gif picker" size="sm" className="mb-0.5">
                   <Film />
                 </IconButton>
               }
@@ -359,7 +384,7 @@ export default function Composer({
                   onChange={setPicker}
                   onSearch={openGifs}
                   onPick={pickGif}
-                  onClose={() => setPicker(null)}
+                  onClose={closeGifs}
                 />
               )}
             </PopoverContent>
@@ -406,7 +431,7 @@ export default function Composer({
         >
           <TriggerMenuList>
             {(state) =>
-              (state.items as TriggerItem[]).slice(0, maxSuggestions).map((item) => {
+              suggestionsFor(state.trigger, state.query).map((item) => {
                 const emoji = state.trigger === ":" ? emojiByKey.get(item.value) : undefined;
                 return (
                   <TriggerMenuItem

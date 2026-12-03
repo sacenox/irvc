@@ -378,12 +378,12 @@ function SchemePicker({ current, onPick }: { current?: string; onPick: (s: Schem
         </ComboboxTrigger>
       </div>
       <ComboboxContent sideOffset={4} collisionPadding={8} className="select-content">
-        <ComboboxEmpty className="px-2.5 py-2 text-xs text-faint">
+        <ComboboxEmpty className="hidden px-2.5 py-2 text-xs text-faint data-empty:block">
           no matching schemes
         </ComboboxEmpty>
         <ComboboxList>
           {(state) =>
-            (state.items as string[]).slice(0, 80).map((name) => (
+            (state.items as string[]).map((name) => (
               <ComboboxItem key={name} value={name} label={name} className="select-item">
                 <span className="min-w-0 truncate">{name}</span>
                 <ComboboxItemIndicator className="shrink-0 text-accent">

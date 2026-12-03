@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   EyeOff,
   MessageSquare,
@@ -49,6 +49,7 @@ export default function MessageActions({
   onClose: () => void;
 }) {
   const [showPicker, setShowPicker] = useState(false);
+  const moreReactions = useRef<HTMLButtonElement>(null);
 
   function pickEmojiReaction(item: EmojiItem) {
     onReact(item.kind === "custom" ? `:${item.name}:` : item.char);
@@ -104,7 +105,12 @@ export default function MessageActions({
               render={
                 <ToolbarButton
                   render={
-                    <IconButton label="more reactions" size="sm" className="size-9">
+                    <IconButton
+                      ref={moreReactions}
+                      label="more reactions"
+                      size="sm"
+                      className="size-9"
+                    >
                       <SmilePlus />
                     </IconButton>
                   }
@@ -116,6 +122,7 @@ export default function MessageActions({
               align="end"
               sideOffset={6}
               collisionPadding={8}
+              finalFocus={() => moreReactions.current}
               aria-label="emoji picker"
               className="p-0"
             >
