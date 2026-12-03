@@ -85,11 +85,11 @@ export default function EmojiPicker({
       role="dialog"
       aria-label="emoji picker"
       className={cn(
-        "flex w-80 max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-lg border border-line bg-raised shadow-xl",
+        "flex h-80 max-h-[calc(100vh-5rem)] w-80 max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-lg border border-line bg-raised shadow-xl",
         className,
       )}
     >
-      <div className="flex items-center gap-1.5 border-b border-line p-2">
+      <div className="flex shrink-0 items-center gap-1.5 border-b border-line p-2">
         <TextInput
           ref={inputRef}
           value={query}
@@ -113,7 +113,7 @@ export default function EmojiPicker({
       </div>
 
       {!query.trim() && (
-        <div className="flex flex-wrap gap-1 border-b border-line px-2 py-1.5">
+        <div className="flex shrink-0 flex-wrap gap-1 border-b border-line px-2 py-1.5">
           {categories.map((c) => (
             <button
               key={c.id}
@@ -132,7 +132,7 @@ export default function EmojiPicker({
         </div>
       )}
 
-      <div className="grid max-h-56 grid-cols-8 gap-1 overflow-y-auto p-2">
+      <div className="grid min-h-0 flex-1 grid-cols-8 content-start gap-1 overflow-y-auto p-2">
         {items.length === 0 ? (
           <div className="col-span-8 py-6 text-center text-xs text-faint">no matching emojis</div>
         ) : (
