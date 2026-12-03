@@ -1,6 +1,6 @@
+import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import { cn } from "cn";
 
-// Toggle is a labelled on/off row, used for every boolean preference.
 export function Toggle({
   label,
   hint,
@@ -15,31 +15,24 @@ export function Toggle({
   onChange: (value: boolean) => void;
 }) {
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
-      className="flex w-full items-center justify-between gap-3 rounded-md px-2 py-2 text-left text-sm transition-colors enabled:hover:bg-raised disabled:cursor-not-allowed disabled:opacity-40"
+    <label
+      className={cn(
+        "flex w-full items-center justify-between gap-3 rounded-md px-2 py-2 text-left text-sm transition-colors",
+        disabled ? "cursor-not-allowed opacity-40" : "cursor-pointer hover:bg-raised",
+      )}
     >
       <span className="min-w-0">
         <span className="block truncate">{label}</span>
         {hint && <span className="block text-xs text-faint">{hint}</span>}
       </span>
-      <span
-        className={cn(
-          "flex h-5 w-9 shrink-0 items-center rounded-full border p-0.5 transition-colors",
-          checked ? "border-accent bg-accent/25" : "border-line bg-surface",
-        )}
+      <Switch
+        checked={checked}
+        disabled={disabled}
+        onCheckedChange={onChange}
+        className="flex h-5 w-9 shrink-0 items-center rounded-full border border-line bg-surface p-0.5 transition-colors data-checked:border-accent data-checked:bg-accent/25"
       >
-        <span
-          className={cn(
-            "size-3.5 rounded-full transition-transform",
-            checked ? "translate-x-4 bg-accent" : "bg-faint",
-          )}
-        />
-      </span>
-    </button>
+        <SwitchThumb className="size-3.5 rounded-full bg-faint transition-transform data-checked:translate-x-4 data-checked:bg-accent" />
+      </Switch>
+    </label>
   );
 }

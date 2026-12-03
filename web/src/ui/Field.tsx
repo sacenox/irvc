@@ -1,7 +1,18 @@
 import type { ComponentProps, ReactNode } from "react";
+import { Check, ChevronDown } from "lucide-react";
+import { Field as SdkField, FieldDescription, FieldLabel } from "@ui-sdk/react/field";
+import { Input as SdkInput } from "@ui-sdk/react/input";
+import {
+  Select as SdkSelect,
+  SelectContent,
+  SelectItem,
+  SelectItemIndicator,
+  SelectTrigger,
+  SelectValue,
+} from "@ui-sdk/react/select";
+import { Textarea as SdkTextarea } from "@ui-sdk/react/textarea";
 import { cn } from "cn";
 
-// Field is the one way to label a control, so every form looks the same.
 export function Field({
   label,
   hint,
@@ -12,11 +23,11 @@ export function Field({
   children: ReactNode;
 }) {
   return (
-    <label className="block space-y-1.5">
-      <span className="text-xs text-muted">{label}</span>
+    <SdkField className="block space-y-1.5">
+      <FieldLabel className="block text-xs text-muted">{label}</FieldLabel>
       {children}
-      {hint && <span className="block text-xs text-faint">{hint}</span>}
-    </label>
+      {hint && <FieldDescription className="block text-xs text-faint">{hint}</FieldDescription>}
+    </SdkField>
   );
 }
 
@@ -24,12 +35,20 @@ export function TextInput({
   className,
   scale = "md",
   ...props
-}: ComponentProps<"input"> & { scale?: "md" | "lg" }) {
-  return <input className={cn("input", `input-${scale}`, className)} {...props} />;
+}: Omit<ComponentProps<typeof SdkInput>, "className"> & {
+  scale?: "md" | "lg";
+  className?: string;
+}) {
+  return <SdkInput className={cn("input", `input-${scale}`, className)} {...props} />;
 }
 
-export function TextArea({ className, ...props }: ComponentProps<"textarea">) {
-  return <textarea className={cn("input resize-none py-2 leading-6", className)} {...props} />;
+export function TextArea({
+  className,
+  ...props
+}: Omit<ComponentProps<typeof SdkTextarea>, "className"> & {
+  className?: string;
+}) {
+  return <SdkTextarea className={cn("input resize-none py-2 leading-6", className)} {...props} />;
 }
 
 export function Select({
@@ -37,23 +56,42 @@ export function Select({
   onChange,
   options,
   className,
+  placeholder,
 }: {
   value: string;
   onChange: (value: string) => void;
   options: { value: string; label: string }[];
   className?: string;
+  placeholder?: string;
 }) {
   return (
-    <select
+    <SdkSelect
+      items={options}
       value={value}
-      onChange={(e) => onChange(e.target.value)}
-      className={cn("input input-md", className)}
+      onValueChange={(next) => {
+        if (next !== null) onChange(next);
+      }}
+      placeholder={placeholder}
     >
-      {options.map((o) => (
-        <option key={o.value} value={o.value}>
-          {o.label}
-        </option>
-      ))}
-    </select>
+      <SelectTrigger
+        className={cn(
+          "input input-md flex items-center justify-between gap-2 text-left data-open:border-accent",
+          className,
+        )}
+      >
+        <SelectValue className="min-w-0 truncate" />
+        <ChevronDown size={14} className="shrink-0 text-faint" aria-hidden="true" />
+      </SelectTrigger>
+      <SelectContent sideOffset={4} collisionPadding={8} className="select-content">
+        {options.map((o) => (
+          <SelectItem key={o.value} value={o.value} label={o.label} className="select-item">
+            <span className="min-w-0 truncate">{o.label}</span>
+            <SelectItemIndicator className="shrink-0 text-accent">
+              <Check size={14} aria-hidden="true" />
+            </SelectItemIndicator>
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </SdkSelect>
   );
 }

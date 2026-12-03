@@ -1,32 +1,23 @@
-import { Component, createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { Component, createContext, useContext, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, X } from "lucide-react";
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogClose,
+  DialogContent,
+  DialogTitle,
+  DialogTrigger,
+} from "@ui-sdk/react/dialog";
 import { replaceShortcodes, useEmojis } from "../lib/emoji";
 import { attachmentNames, isVideo } from "../lib/media";
 
 const Collapsed = createContext(false);
 
-// Media renders images inline and video as a player capped to the image size.
-// Clicking an image opens it in a full-window focus dialog. When the message's
-// header is collapsed, both are hidden and their names show as chips beside the
-// header toggle.
 function Media({ src, alt }: { src?: string; alt?: string }) {
-  const [open, setOpen] = useState(false);
   const collapsed = useContext(Collapsed);
-  // Esc closes the viewer. Capture phase + stopPropagation so it doesn't also
-  // dismiss whatever else listens for Escape (e.g. the message actions pane).
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.stopPropagation();
-      setOpen(false);
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [open]);
   if (!src) return alt ? <span>{alt}</span> : null;
   if (src.endsWith("#emoji")) {
     return (
@@ -41,8 +32,6 @@ function Media({ src, alt }: { src?: string; alt?: string }) {
   }
   if (collapsed) return null;
   if (isVideo(src)) {
-    // preload=metadata with the #t=0.1 fragment asks the browser for the first
-    // frame as a thumbnail, so no poster and no full download are needed.
     return (
       <video src={`${src}#t=0.1`} controls playsInline preload="metadata">
         <a href={src}>{alt || "video"}</a>
@@ -50,23 +39,38 @@ function Media({ src, alt }: { src?: string; alt?: string }) {
     );
   }
   return (
-    <>
-      <img
-        src={src}
-        alt={alt ?? ""}
-        loading="lazy"
-        onClick={() => setOpen(true)}
-        className="cursor-zoom-in"
-      />
-      {open && (
-        <div
-          className="fixed inset-0 z-50 grid cursor-zoom-out place-items-center bg-scrim p-4"
-          onClick={() => setOpen(false)}
+    <Dialog>
+      <DialogTrigger
+        type="button"
+        aria-label={alt ? `zoom ${alt}` : "zoom image"}
+        className="inline-block cursor-zoom-in rounded-md bg-transparent p-0 align-top"
+      >
+        <img src={src} alt={alt ?? ""} loading="lazy" />
+      </DialogTrigger>
+      <DialogBackdrop className="dialog-backdrop" />
+      <DialogContent
+        initialFocus="content"
+        className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-transparent p-0 outline-none"
+      >
+        <DialogTitle className="sr-only">{alt || "image preview"}</DialogTitle>
+        <DialogClose
+          aria-label="close image preview"
+          className="absolute -top-3 -right-3 z-10 inline-flex size-8 items-center justify-center rounded-md border border-line bg-raised text-fg shadow-lg hover:bg-surface"
         >
-          <img src={src} alt={alt ?? ""} className="max-h-full max-w-full rounded" />
-        </div>
-      )}
-    </>
+          <X size={15} aria-hidden="true" />
+        </DialogClose>
+        <DialogClose
+          aria-label="close image preview"
+          className="block cursor-zoom-out bg-transparent p-0"
+        >
+          <img
+            src={src}
+            alt={alt ?? ""}
+            className="lightbox-img block max-h-[calc(100dvh-4rem)] max-w-[calc(100vw-4rem)] rounded object-contain shadow-xl"
+          />
+        </DialogClose>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -94,10 +98,6 @@ class Fallback extends Component<{ text: string; children: ReactNode }, { failed
   }
 }
 
-// Markdown renders a message body as GFM. Single newlines become hard breaks so
-// multiline input shows as typed. If rendering ever throws, the raw text is
-// shown instead. Messages containing media get a header to collapse them; the
-// header lines up with the username column.
 export default function Markdown({
   text,
   collapsed,

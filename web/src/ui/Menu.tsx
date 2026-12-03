@@ -1,109 +1,107 @@
+import type { ReactElement, ReactNode } from "react";
+import { Check } from "lucide-react";
 import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
-import { createPortal } from "react-dom";
+  Menu as SdkMenu,
+  MenuCheckboxItem as SdkMenuCheckboxItem,
+  MenuContent,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem as SdkMenuItem,
+  MenuItemIndicator,
+  MenuSeparator as SdkMenuSeparator,
+  MenuTrigger,
+} from "@ui-sdk/react/menu";
 import { cn } from "cn";
 
-// Menu is the single way to reveal secondary actions. It opens on a click or
-// tap (never on hover, so it works everywhere), renders into a portal so it is
-// never clipped by a scrolling parent, and closes on outside click or Escape.
 export function Menu({
   trigger,
   children,
   align = "end",
   className,
 }: {
-  trigger: ReactNode;
-  children: (close: () => void) => ReactNode;
+  trigger: ReactElement;
+  children: ReactNode;
   align?: "start" | "end";
   className?: string;
 }) {
-  const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
-  const wrap = useRef<HTMLDivElement>(null);
-  const panel = useRef<HTMLDivElement>(null);
-
-  useLayoutEffect(() => {
-    if (!open) {
-      setPos(null);
-      return;
-    }
-    const r = wrap.current!.getBoundingClientRect();
-    const p = panel.current!.getBoundingClientRect();
-    let top = r.bottom + 4;
-    if (top + p.height > innerHeight - 8) top = Math.max(8, r.top - p.height - 4);
-    let left = align === "end" ? r.right - p.width : r.left;
-    left = Math.max(8, Math.min(left, innerWidth - p.width - 8));
-    setPos({ top, left });
-  }, [open, align]);
-
-  useEffect(() => {
-    if (!open) return;
-    // The panel is portalled, so it is outside the wrapper: without this check
-    // a press on an item would close the menu before the click landed.
-    const down = (e: PointerEvent) => {
-      const target = e.target as Node;
-      if (!wrap.current?.contains(target) && !panel.current?.contains(target)) setOpen(false);
-    };
-    const key = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("pointerdown", down);
-    document.addEventListener("keydown", key);
-    return () => {
-      document.removeEventListener("pointerdown", down);
-      document.removeEventListener("keydown", key);
-    };
-  }, [open]);
-
   return (
-    <div ref={wrap} className={cn("shrink-0", className)}>
-      {/* The trigger is itself a button, so this wrapper only forwards the
-          click; the child keeps the semantics (label, keyboard, focus). */}
-      <div className="contents" onClick={() => setOpen((v) => !v)}>
-        {trigger}
-      </div>
-      {open &&
-        createPortal(
-          <div
-            ref={panel}
-            role="menu"
-            style={{ top: pos?.top ?? 0, left: pos?.left ?? 0, visibility: pos ? "visible" : "hidden" }}
-            className="menu fixed z-50"
-          >
-            {children(() => setOpen(false))}
-          </div>,
-          document.body,
-        )}
-    </div>
+    <SdkMenu>
+      <MenuTrigger render={trigger} />
+      <MenuContent
+        sideOffset={4}
+        align={align}
+        collisionPadding={8}
+        className={cn("menu", className)}
+      >
+        {children}
+      </MenuContent>
+    </SdkMenu>
   );
 }
 
 export function MenuItem({
-  onClick,
+  onSelect,
   danger,
   children,
   className,
 }: {
-  onClick?: () => void;
+  onSelect?: () => void;
   danger?: boolean;
   children: ReactNode;
   className?: string;
 }) {
   return (
-    <button
-      type="button"
-      role="menuitem"
-      onClick={onClick}
+    <SdkMenuItem
+      destructive={danger}
+      onSelect={onSelect}
       className={cn("menu-item", danger && "menu-item-danger", className)}
     >
       {children}
-    </button>
+    </SdkMenuItem>
+  );
+}
+
+export function MenuCheckboxItem({
+  value,
+  checked,
+  onCheckedChange,
+  children,
+  className,
+}: {
+  value: string;
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <SdkMenuCheckboxItem
+      value={value}
+      checked={checked}
+      onCheckedChange={onCheckedChange}
+      className={cn("menu-item", className)}
+    >
+      <MenuItemIndicator
+        keepMounted
+        className="inline-flex size-3.5 shrink-0 items-center justify-center data-unchecked:invisible"
+      >
+        <Check size={14} aria-hidden="true" />
+      </MenuItemIndicator>
+      {children}
+    </SdkMenuCheckboxItem>
   );
 }
 
 export function MenuLabel({ children }: { children: ReactNode }) {
-  return <div className="px-2.5 py-1.5 text-[0.7rem] tracking-widest text-faint uppercase">{children}</div>;
+  return (
+    <MenuGroupLabel className="px-2.5 py-1.5 text-[0.7rem] tracking-widest text-faint uppercase">
+      {children}
+    </MenuGroupLabel>
+  );
 }
+
+export function MenuSeparator() {
+  return <SdkMenuSeparator className="divider" />;
+}
+
+export { MenuGroup };

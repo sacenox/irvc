@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef } from "react";
 import { CornerDownRight, MessageSquare, MoreHorizontal } from "lucide-react";
 import { cn } from "cn";
-import { IconButton, TextArea } from "@/ui";
+import { Button, IconButton, TextArea } from "@/ui";
 import { useEmojis } from "../lib/emoji";
 import { groupMentions } from "../lib/mentions";
 import type { GroupMention, Message, Reaction } from "../lib/types";
@@ -10,10 +10,8 @@ import LinkPreview from "./LinkPreview";
 import Markdown from "./Markdown";
 import { userColor } from "../lib/scheme";
 
-// How close to the top, in pixels, counts as asking for the page above.
 const topZone = 200;
 
-// isMentioned reports whether body contains "@username" as a whole word.
 export function isMentioned(body: string, username: string) {
   return new RegExp(`(^|[^\\w-])@${username}(?![\\w-])`, "i").test(body);
 }
@@ -77,12 +75,7 @@ export default function MessageList({
 }) {
   const list = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
-  // The scrollTop we last set ourselves. Our scroll-to-bottom can queue a
-  // scroll event that is handled only after a lazy image grows the list, so
-  // the gap to the bottom reads large even though the reader never scrolled.
   const pinned = useRef(0);
-  // How far the reader sits from the bottom. Older messages land above the
-  // reader, so this is the one thing a prepend must leave untouched.
   const gap = useRef(0);
 
   const measure = () => {
@@ -98,15 +91,11 @@ export default function MessageList({
     measure();
   };
 
-  // Follow new messages while the reader stays at the bottom, and hold the
-  // reader's place when a page of older messages lands above. The channel is
-  // remounted on switch, so this also lands on the newest message.
   const head = useRef(messages[0]?.id);
   useLayoutEffect(() => {
     const el = list.current;
     if (!el) return;
     const id = messages[0]?.id;
-    // A prepend lowers the first id and keeps the old one in the list.
     const older =
       id !== undefined &&
       head.current !== undefined &&
@@ -120,9 +109,6 @@ export default function MessageList({
     measure();
   });
 
-  // The reader reaching the top asks for the page above. Loading a page moves
-  // the reader down with the messages, so this only refires on a new scroll,
-  // or when a page was too short to fill the view.
   const paging = useRef({ hasMore, loadingOlder, onLoadOlder });
   paging.current = { hasMore, loadingOlder, onLoadOlder };
 
@@ -135,14 +121,12 @@ export default function MessageList({
       if (el.scrollTop > topZone && el.scrollHeight > el.clientHeight) return;
       onLoadOlder();
     };
-    // Images load after the effect above, so follow the bottom on resize too.
     const ro = new ResizeObserver(() => {
       pin();
       loadOlder();
     });
     ro.observe(el.firstElementChild ?? el);
     const onScroll = () => {
-      // A scroll still sitting where we pinned is ours, so leave stick alone.
       if (el.scrollTop !== pinned.current) {
         stick.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 2;
         measure();
@@ -273,11 +257,7 @@ function Row({
   const { byName: customEmojis, showCustom } = useEmojis();
 
   useEffect(() => {
-    const el = textarea.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
-    el.focus();
+    if (editing) textarea.current?.focus();
   }, [editing]);
 
   const menuButton = (hidden: boolean) => (
@@ -287,9 +267,6 @@ function Row({
       className={cn(
         "size-6 text-faint",
         active && "bg-raised text-fg",
-        // Continuation rows keep the actions out of sight so the list stays
-        // calm, but the button remains in the accessibility tree and is
-        // revealed on keyboard focus. Tapping the row works too.
         hidden && "pointer-events-none opacity-0 focus:pointer-events-auto focus:opacity-100",
       )}
       onClick={(e) => onSelect(e.currentTarget)}
@@ -368,9 +345,10 @@ function Row({
           <div className="py-1 pl-5 md:pl-8">
             <TextArea
               ref={textarea}
+              autoResize
               rows={1}
               value={editBody}
-              onChange={(e) => onEditBody(e.target.value)}
+              onValueChange={onEditBody}
               onKeyDown={(e) => {
                 if (e.key === "Escape") onCancelEdit();
                 else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -378,14 +356,15 @@ function Row({
                   onSaveEdit();
                 }
               }}
+              className="max-h-[200px]"
             />
             <div className="flex gap-1 pt-1">
-              <button type="button" className="btn btn-ghost btn-sm" onClick={onCancelEdit}>
+              <Button variant="ghost" size="sm" onClick={onCancelEdit}>
                 cancel
-              </button>
-              <button type="button" className="btn btn-primary btn-sm" onClick={onSaveEdit}>
+              </Button>
+              <Button variant="primary" size="sm" onClick={onSaveEdit}>
                 save
-              </button>
+              </Button>
             </div>
           </div>
         ) : (

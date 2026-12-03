@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import { HeadphoneOff, MicOff } from "lucide-react";
 import { cn } from "cn";
 
-// Dot is the shared presence/speaking indicator.
 export function Dot({ on, className }: { on: boolean; className?: string }) {
   return (
     <span
@@ -15,8 +14,6 @@ export function Dot({ on, className }: { on: boolean; className?: string }) {
   );
 }
 
-// VoiceMarks is the dim "cannot hear me" marker next to a name in every voice
-// roster: microphone muted, deafened, or both.
 export function VoiceMarks({
   muted,
   deafened,
@@ -64,7 +61,5 @@ export function Spinner({ className }: { className?: string }) {
 }
 
 export function Centered({ children }: { children: ReactNode }) {
-  return (
-    <div className="grid flex-1 place-items-center p-6 text-sm text-muted">{children}</div>
-  );
+  return <div className="grid flex-1 place-items-center p-6 text-sm text-muted">{children}</div>;
 }

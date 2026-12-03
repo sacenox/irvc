@@ -15,8 +15,25 @@ import {
   Users,
   Volume2,
 } from "lucide-react";
+import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { cn } from "cn";
-import { Button, IconButton, Menu, MenuItem, MenuLabel, Dot, VoiceMarks } from "@/ui";
+import {
+  Button,
+  Dot,
+  IconButton,
+  Menu,
+  MenuCheckboxItem,
+  MenuGroup,
+  MenuItem,
+  MenuLabel,
+  MenuSeparator,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  TextInput,
+  VoiceMarks,
+} from "@/ui";
 import { api } from "../lib/api";
 import { byName } from "../lib/channels";
 import { groupMentions } from "../lib/mentions";
@@ -118,19 +135,24 @@ export default function Sidebar({
               badge={unread[c.id]}
               active={selected?.id === c.id}
               onSelect={() => onSelect(c)}
-              actions={(close) => (
+              actions={
                 <>
                   <MuteItems channel={c} muted={mutedMentions} onToggle={onToggleMute} />
                   {!c.permanent && trusted && (
                     <>
-                      <div className="divider" />
-                      <MenuItem onClick={() => (close(), onDeleteChannel(c))} danger>
+                      <MenuSeparator />
+                      <MenuItem
+                        onSelect={() => {
+                          void onDeleteChannel(c);
+                        }}
+                        danger
+                      >
                         <Trash2 size={14} /> delete channel
                       </MenuItem>
                     </>
                   )}
                 </>
-              )}
+              }
             />
           ))}
           {creating === "text" && (
@@ -170,7 +192,10 @@ export default function Sidebar({
           )}
         </Group>
 
-        <Group label="Direct messages" action={<NewGroup users={others} onCreate={onCreateGroup} />}>
+        <Group
+          label="Direct messages"
+          action={<NewGroup users={others} onCreate={onCreateGroup} />}
+        >
           {dms.map((c) => (
             <ChannelRow
               key={c.id}
@@ -179,33 +204,40 @@ export default function Sidebar({
               badge={unread[c.id]}
               active={selected?.id === c.id}
               onSelect={() => onSelect(c)}
-              actions={(close) =>
+              actions={
                 c.type === "group" ? (
                   <>
                     <MuteItems channel={c} muted={mutedMentions} onToggle={onToggleMute} />
-                    <div className="divider" />
+                    <MenuSeparator />
                     <GroupActions
                       channel={c}
                       users={users}
-                      onAdd={(u) => (close(), onAddMember(c, u))}
-                      onLeave={() => (close(), onLeaveGroup(c))}
+                      onAdd={(u) => onAddMember(c, u)}
+                      onLeave={() => onLeaveGroup(c)}
                     />
                   </>
                 ) : (
-                  <MenuItem onClick={() => (close(), onCloseDM(c))}>close</MenuItem>
+                  <MenuItem onSelect={() => onCloseDM(c)}>close</MenuItem>
                 )
               }
             />
           ))}
         </Group>
 
-        <Group label="People" toggle={{ open: showUsers, set: () => setShowUsers((v) => !v) }}>
-          {showUsers && <UserList users={users} online={online} onSelectUser={onSelectUser} />}
-        </Group>
+        <Collapsible open={showUsers} onOpenChange={setShowUsers} className="space-y-0.5">
+          <div className="flex h-8 items-center justify-between pl-2">
+            <CollapsibleTrigger className="section-label flex items-center gap-1 px-0 hover:text-muted">
+              {showUsers ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+              People
+            </CollapsibleTrigger>
+          </div>
+          <CollapsiblePanel>
+            <UserList users={users} online={online} onSelectUser={onSelectUser} />
+          </CollapsiblePanel>
+        </Collapsible>
       </nav>
 
       <div className="shrink-0 px-2 pb-2">
-        {/* Voice channel calls render in place in the Voice list; DM calls have no row. */}
         {voice.channel?.type === "dm" && (
           <VoiceBar
             voice={voice}
@@ -238,30 +270,17 @@ function Group({
   label,
   onAdd,
   action,
-  toggle,
   children,
 }: {
   label: string;
   onAdd?: () => void;
   action?: ReactNode;
-  toggle?: { open: boolean; set: () => void };
   children: ReactNode;
 }) {
   return (
     <div className="space-y-0.5">
       <div className="flex h-8 items-center justify-between pl-2">
-        {toggle ? (
-          <button
-            type="button"
-            onClick={toggle.set}
-            className="section-label flex items-center gap-1 px-0 hover:text-muted"
-          >
-            {toggle.open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-            {label}
-          </button>
-        ) : (
-          <span className="section-label px-0">{label}</span>
-        )}
+        <span className="section-label px-0">{label}</span>
         {onAdd && (
           <IconButton label={`new ${label.toLowerCase()} channel`} size="sm" onClick={onAdd}>
             <Plus />
@@ -289,10 +308,9 @@ function ChannelRow({
   hint?: string;
   active: boolean;
   onSelect: () => void;
-  actions?: (close: () => void) => ReactNode;
+  actions?: ReactNode;
 }) {
   return (
-    // The wrapper carries the active/hover chrome so it surrounds the actions button too.
     <div
       className={cn(
         "flex items-center rounded-md border pr-1 transition-colors",
@@ -313,7 +331,17 @@ function ChannelRow({
         {!!badge && <span className="badge">{badge > 99 ? "99+" : badge}</span>}
         {hint && <span className="text-xs text-faint">{hint}</span>}
       </button>
-      {actions && <Menu trigger={<MoreButton />}>{actions}</Menu>}
+      {actions && (
+        <Menu
+          trigger={
+            <IconButton label="more actions" size="sm" className="hover:bg-surface">
+              <MoreHorizontal />
+            </IconButton>
+          }
+        >
+          {actions}
+        </Menu>
+      )}
     </div>
   );
 }
@@ -340,7 +368,6 @@ function VoiceRow({
   onDelete?: () => void;
 }) {
   const active = voice.channel?.id === channel.id;
-  // Once joined, the row becomes the call panel: same outline, roster and controls.
   if (active)
     return (
       <VoiceBar
@@ -363,13 +390,16 @@ function VoiceRow({
         active={false}
         onSelect={() => voice.join(channel)}
         actions={
-          onDelete && !channel.permanent && occupants.length === 0
-            ? (close) => (
-                <MenuItem onClick={() => (close(), onDelete())} danger>
-                  <Trash2 size={14} /> delete channel
-                </MenuItem>
-              )
-            : undefined
+          onDelete && !channel.permanent && occupants.length === 0 ? (
+            <MenuItem
+              onSelect={() => {
+                void onDelete();
+              }}
+              danger
+            >
+              <Trash2 size={14} /> delete channel
+            </MenuItem>
+          ) : undefined
         }
       />
       {occupants.length > 0 && (
@@ -442,14 +472,14 @@ function NewChannel({
         if (name.trim()) onSubmit(name.trim());
       }}
     >
-      <input
+      <TextInput
         autoFocus
         value={name}
         placeholder="channel name"
-        onChange={(e) => setName(e.target.value)}
+        aria-label="channel name"
+        onValueChange={setName}
         onKeyDown={(e) => e.key === "Escape" && onCancel()}
         onBlur={onCancel}
-        className="input input-md"
       />
     </form>
   );
@@ -462,42 +492,73 @@ function NewGroup({
   users: UserSummary[];
   onCreate: (userIds: number[]) => void;
 }) {
+  const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState<number[]>([]);
+
   return (
-    <Menu
-      trigger={
-        <IconButton label="new group chat" size="sm" onClick={() => setPicked([])}>
-          <Plus />
-        </IconButton>
-      }
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (next) setPicked([]);
+      }}
     >
-      {(close) => (
-        <>
-          <MenuLabel>new group chat</MenuLabel>
-          {users.map((u) => (
-            <MenuItem
-              key={u.id}
-              onClick={() =>
-                setPicked((ids) => (ids.includes(u.id) ? ids.filter((id) => id !== u.id) : [...ids, u.id]))
-              }
-            >
-              <Check size={14} className={cn(!picked.includes(u.id) && "invisible")} />
-              {u.username}
-            </MenuItem>
-          ))}
-          <div className="divider" />
-          <Button
-            variant="primary"
-            size="sm"
-            className="w-full"
-            disabled={picked.length < 2}
-            onClick={() => (close(), onCreate(picked))}
-          >
-            {picked.length < 2 ? "pick two or more" : "start chat"}
-          </Button>
-        </>
-      )}
-    </Menu>
+      <PopoverTrigger
+        render={
+          <IconButton label="new group chat" size="sm">
+            <Plus />
+          </IconButton>
+        }
+      />
+      <PopoverContent align="end" sideOffset={4} aria-label="new group chat" className="w-52 p-1.5">
+        <div className="px-2 py-1 text-[0.7rem] tracking-widest text-faint uppercase">
+          new group chat
+        </div>
+        <div className="max-h-52 space-y-0.5 overflow-y-auto">
+          {users.map((u) => {
+            const checked = picked.includes(u.id);
+            return (
+              <label
+                key={u.id}
+                className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm text-fg transition-colors hover:bg-surface"
+              >
+                <Checkbox
+                  checked={checked}
+                  onCheckedChange={(next) =>
+                    setPicked((ids) =>
+                      next
+                        ? ids.includes(u.id)
+                          ? ids
+                          : [...ids, u.id]
+                        : ids.filter((id) => id !== u.id),
+                    )
+                  }
+                  className="flex size-4 shrink-0 items-center justify-center rounded border border-line bg-surface data-checked:border-accent data-checked:bg-accent data-checked:text-accent-fg"
+                >
+                  <CheckboxIndicator>
+                    <Check size={12} aria-hidden="true" />
+                  </CheckboxIndicator>
+                </Checkbox>
+                <span className="truncate">{u.username}</span>
+              </label>
+            );
+          })}
+        </div>
+        <div className="divider" />
+        <Button
+          variant="primary"
+          size="sm"
+          className="w-full"
+          disabled={picked.length < 2}
+          onClick={() => {
+            setOpen(false);
+            onCreate(picked);
+          }}
+        >
+          {picked.length < 2 ? "pick two or more" : "start chat"}
+        </Button>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -516,20 +577,26 @@ function GroupActions({
   const candidates = users.filter((u) => !isMember(u));
   return (
     <>
-      <MenuLabel>members</MenuLabel>
-      {users.filter(isMember).map((u) => (
-        <div key={u.id} className="px-2.5 py-1 text-sm text-muted">
-          {u.username}
-        </div>
-      ))}
-      {candidates.length > 0 && <MenuLabel>add</MenuLabel>}
-      {candidates.map((u) => (
-        <MenuItem key={u.id} onClick={() => onAdd(u)}>
-          <UserPlus size={14} /> {u.username}
-        </MenuItem>
-      ))}
-      <div className="divider" />
-      <MenuItem danger onClick={onLeave}>
+      <MenuGroup>
+        <MenuLabel>members</MenuLabel>
+        {users.filter(isMember).map((u) => (
+          <div key={u.id} className="px-2.5 py-1 text-sm text-muted">
+            {u.username}
+          </div>
+        ))}
+      </MenuGroup>
+      {candidates.length > 0 && (
+        <MenuGroup>
+          <MenuLabel>add</MenuLabel>
+          {candidates.map((u) => (
+            <MenuItem key={u.id} onSelect={() => onAdd(u)}>
+              <UserPlus size={14} /> {u.username}
+            </MenuItem>
+          ))}
+        </MenuGroup>
+      )}
+      <MenuSeparator />
+      <MenuItem danger onSelect={onLeave}>
         <LogOut size={14} /> leave chat
       </MenuItem>
     </>
@@ -546,19 +613,15 @@ function MuteItems({
   onToggle: (c: Channel, kind: GroupMention) => void;
 }) {
   return groupMentions.map((kind) => (
-    <MenuItem key={kind} onClick={() => onToggle(channel, kind)}>
-      <Check size={14} className={cn(!muted[kind].includes(channel.id) && "invisible")} />
+    <MenuCheckboxItem
+      key={kind}
+      value={`mute-${kind}`}
+      checked={muted[kind].includes(channel.id)}
+      onCheckedChange={() => onToggle(channel, kind)}
+    >
       mute @{kind}
-    </MenuItem>
+    </MenuCheckboxItem>
   ));
-}
-
-function MoreButton() {
-  return (
-    <IconButton label="more actions" size="sm" className="hover:bg-surface">
-      <MoreHorizontal />
-    </IconButton>
-  );
 }
 
 function InviteButton() {
@@ -569,12 +632,14 @@ function InviteButton() {
       await navigator.clipboard.writeText(`${window.location.origin}/join?token=${token}`);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // clipboard or API refused; nothing useful to show here
-    }
+    } catch {}
   }
   return (
-    <IconButton label={copied ? "invite link copied" : "create invite link"} size="sm" onClick={invite}>
+    <IconButton
+      label={copied ? "invite link copied" : "create invite link"}
+      size="sm"
+      onClick={invite}
+    >
       {copied ? <Check /> : <UserPlus />}
     </IconButton>
   );

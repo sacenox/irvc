@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { X } from "lucide-react";
+import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
 import { cn } from "cn";
 import { IconButton, TextInput } from "@/ui";
 import {
@@ -33,27 +34,6 @@ export default function EmojiPicker({
   const { custom, showCustom } = useEmojis();
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<"all" | EmojiCategory>("all");
-  const rootRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    inputRef.current?.focus();
-    const onPointerDown = (e: PointerEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) onClose();
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      window.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("keydown", onKeyDown, true);
-    };
-  }, [onClose]);
 
   const hasCustom = showCustom && custom.length > 0;
   const categories = useMemo(
@@ -80,25 +60,14 @@ export default function EmojiPicker({
   }, [query, category, custom, showCustom, hasCustom]);
 
   return (
-    <div
-      ref={rootRef}
-      role="dialog"
-      aria-label="emoji picker"
-      className={cn(
-        "flex w-80 max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-lg border border-line bg-raised shadow-xl",
-        className,
-      )}
-    >
+    <div className={cn("flex w-80 max-w-[calc(100vw-1rem)] flex-col overflow-hidden", className)}>
       <div className="flex items-center gap-1.5 border-b border-line p-2">
         <TextInput
-          ref={inputRef}
+          autoFocus
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onValueChange={setQuery}
           onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              e.stopPropagation();
-              onClose();
-            } else if (e.key === "Enter" && items.length > 0) {
+            if (e.key === "Enter" && items.length > 0) {
               e.preventDefault();
               onPick(items[0]);
             }
@@ -113,23 +82,25 @@ export default function EmojiPicker({
       </div>
 
       {!query.trim() && (
-        <div className="flex flex-wrap gap-1 border-b border-line px-2 py-1.5">
+        <ToggleGroup
+          value={[category]}
+          deselectable={false}
+          aria-label="emoji categories"
+          onValueChange={([next]) => {
+            if (next) setCategory(next as "all" | EmojiCategory);
+          }}
+          className="flex flex-wrap gap-1 border-b border-line px-2 py-1.5"
+        >
           {categories.map((c) => (
-            <button
+            <Toggle
               key={c.id}
-              type="button"
-              onClick={() => setCategory(c.id)}
-              className={cn(
-                "shrink-0 rounded px-2 py-0.5 text-[11px] transition-colors",
-                category === c.id
-                  ? "bg-accent text-accent-fg"
-                  : "text-muted hover:bg-surface hover:text-fg",
-              )}
+              value={c.id}
+              className="shrink-0 rounded px-2 py-0.5 text-[11px] text-muted transition-colors hover:bg-surface hover:text-fg data-pressed:bg-accent data-pressed:text-accent-fg"
             >
               {c.label}
-            </button>
+            </Toggle>
           ))}
-        </div>
+        </ToggleGroup>
       )}
 
       <div className="grid max-h-56 grid-cols-8 gap-1 overflow-y-auto p-2">
@@ -143,7 +114,7 @@ export default function EmojiPicker({
               title={`:${item.name}:`}
               aria-label={`:${item.name}:`}
               onClick={() => onPick(item)}
-              className="flex size-8 items-center justify-center rounded text-lg transition-colors hover:bg-surface focus:bg-surface focus:outline-none"
+              className="flex size-8 items-center justify-center rounded text-lg transition-colors hover:bg-surface focus:bg-surface"
             >
               {item.kind === "custom" ? (
                 <img
