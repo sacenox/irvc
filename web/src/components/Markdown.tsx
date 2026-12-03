@@ -2,17 +2,10 @@ import { Component, createContext, useContext, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
-import { ChevronDown, ChevronRight, X } from "lucide-react";
-import {
-  Dialog,
-  DialogBackdrop,
-  DialogClose,
-  DialogContent,
-  DialogTitle,
-  DialogTrigger,
-} from "@ui-sdk/react/dialog";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { replaceShortcodes, useEmojis } from "../lib/emoji";
 import { attachmentNames, isVideo } from "../lib/media";
+import ImageLightbox from "./ImageLightbox";
 
 const Collapsed = createContext(false);
 
@@ -38,40 +31,7 @@ function Media({ src, alt }: { src?: string; alt?: string }) {
       </video>
     );
   }
-  return (
-    <Dialog>
-      <DialogTrigger
-        type="button"
-        aria-label={alt ? `zoom ${alt}` : "zoom image"}
-        className="inline-block cursor-zoom-in rounded-md bg-transparent p-0 align-top"
-      >
-        <img src={src} alt={alt ?? ""} loading="lazy" />
-      </DialogTrigger>
-      <DialogBackdrop className="dialog-backdrop" />
-      <DialogContent
-        initialFocus="content"
-        className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-transparent p-0 outline-none"
-      >
-        <DialogTitle className="sr-only">{alt || "image preview"}</DialogTitle>
-        <DialogClose
-          aria-label="close image preview"
-          className="absolute -top-3 -right-3 z-10 inline-flex size-8 items-center justify-center rounded-md border border-line bg-raised text-fg shadow-lg hover:bg-surface"
-        >
-          <X size={15} aria-hidden="true" />
-        </DialogClose>
-        <DialogClose
-          aria-label="close image preview"
-          className="block cursor-zoom-out bg-transparent p-0"
-        >
-          <img
-            src={src}
-            alt={alt ?? ""}
-            className="lightbox-img block max-h-[calc(100dvh-4rem)] max-w-[calc(100vw-4rem)] rounded object-contain shadow-xl"
-          />
-        </DialogClose>
-      </DialogContent>
-    </Dialog>
-  );
+  return <ImageLightbox src={src} alt={alt} />;
 }
 
 const components = {
