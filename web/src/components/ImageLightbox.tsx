@@ -48,11 +48,13 @@ export default function ImageLightbox({ src, alt }: { src: string; alt?: string 
 
   function applyScale(next: number) {
     const clamped = Math.round(Math.min(maxScale, Math.max(minScale, next)) * 100) / 100;
+    scaleRef.current = clamped;
     setScale(clamped);
     setOffset((prev) => clampOffset(clamped, prev.x, prev.y));
   }
 
   function resetZoom() {
+    scaleRef.current = minScale;
     setScale(minScale);
     setOffset({ x: 0, y: 0 });
   }
@@ -148,10 +150,14 @@ export default function ImageLightbox({ src, alt }: { src: string; alt?: string 
       >
         <img src={src} alt={alt ?? ""} loading="lazy" />
       </DialogTrigger>
-      <DialogBackdrop className="dialog-backdrop z-50" />
+      <DialogBackdrop
+        className="dialog-backdrop z-50"
+        onClick={(e) => e.stopPropagation()}
+      />
       <DialogContent
         initialFocus="content"
         onClick={(e) => {
+          e.stopPropagation();
           if (e.target === e.currentTarget) handleOpenChange(false);
         }}
         className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-transparent outline-none"
