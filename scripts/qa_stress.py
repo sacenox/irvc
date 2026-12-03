@@ -15,7 +15,7 @@ import urllib.request
 import zlib
 
 
-def make_png(width, height, primary, stripe):
+def make_png(width, height, primary, stripe, compress_level=6):
     rows = bytearray()
     for y in range(height):
         rows.append(0)
@@ -32,7 +32,7 @@ def make_png(width, height, primary, stripe):
     return (
         b"\x89PNG\r\n\x1a\n"
         + chunk(b"IHDR", ihdr)
-        + chunk(b"IDAT", zlib.compress(bytes(rows), 6))
+        + chunk(b"IDAT", zlib.compress(bytes(rows), compress_level))
         + chunk(b"IEND", b"")
     )
 
@@ -234,15 +234,19 @@ def seed_world(base_url, tok_alice, tok_bob, tmpdir):
     general = next(c for c in channels if c["name"] == "general")
     gid = general["id"]
     alice.request("POST", "/api/channels", {"type": "text", "name": "stress-delete"})
+    media_scroll = alice.request("POST", "/api/channels", {"type": "text", "name": "media-scroll"})
+    msid = media_scroll["id"]
 
     wide_png = make_png(1200, 260, (46, 125, 198), (74, 152, 224))
     tall_png = make_png(260, 900, (186, 84, 118), (214, 114, 146))
+    portrait_png = make_png(1000, 2400, (58, 112, 168), (92, 148, 204))
     mp4_path = tmpdir / "clip.mp4"
     make_mp4(mp4_path)
     mp4_bytes = mp4_path.read_bytes()
 
     wide_url = alice.upload("/api/upload", "file", "wide-banner.png", "image/png", wide_png)["url"]
     tall_url = alice.upload("/api/upload", "file", "tall-poster.png", "image/png", tall_png)["url"]
+    portrait_url = alice.upload("/api/upload", "file", "huge-portrait.png", "image/png", portrait_png)["url"]
     video_url = alice.upload("/api/upload", "file", "clip.mp4", "video/mp4", mp4_bytes)["url"]
 
     for i in range(1, 111):
@@ -319,6 +323,11 @@ def seed_world(base_url, tok_alice, tok_bob, tmpdir):
         ]
     )
     media_msg = alice.request("POST", f"/api/channels/{gid}/messages", {"body": media_body})
+    portrait_msg = bob.request(
+        "POST",
+        f"/api/channels/{gid}/messages",
+        {"body": f"Large portrait sample:\n![huge-portrait.png]({portrait_url})"},
+    )
 
     alice.request("POST", f"/api/messages/{dense_msg['id']}/pin")
     alice.request("POST", f"/api/messages/{media_msg['id']}/pin")
@@ -371,14 +380,41 @@ def seed_world(base_url, tok_alice, tok_bob, tmpdir):
             {"body": f"thread-reply-{idx} visible reply body", "threadRootId": tall_root["id"]},
         )
 
+    for i in range(1, 113):
+        sender = alice if i % 2 == 1 else bob
+        sender.request(
+            "POST",
+            f"/api/channels/{msid}/messages",
+            {"body": f"scroll-history-{i:03d} message inside media-scroll channel"},
+        )
+    alice.request(
+        "POST",
+        f"/api/channels/{msid}/messages",
+        {"body": f"### Tall media feed item 1\n![wide-banner.png]({wide_url})\n![tall-poster.png]({tall_url})"},
+    )
+    bob.request(
+        "POST",
+        f"/api/channels/{msid}/messages",
+        {"body": f"### Tall media feed item 2\n![huge-portrait.png]({portrait_url})"},
+    )
+    media_scroll_last = alice.request(
+        "POST",
+        f"/api/channels/{msid}/messages",
+        {"body": f"media-scroll-bottom-marker\n![clip.mp4]({video_url})"},
+    )
+
     return {
         "channel_id": gid,
+        "media_scroll_id": msid,
+        "media_scroll_last_id": media_scroll_last["id"],
         "wide_url": wide_url,
         "tall_url": tall_url,
+        "portrait_url": portrait_url,
         "video_url": video_url,
         "dense_id": dense_msg["id"],
         "wall_id": wall_msg["id"],
         "media_id": media_msg["id"],
+        "portrait_id": portrait_msg["id"],
         "tall_root_id": tall_root["id"],
         "alice_reply_id": alice_reply["id"],
         "reaction_count": len(reactions),
@@ -563,6 +599,318 @@ def run_suite(browser, base_url, world, out_dir, runner):
         return f"pinned gap={pin_info['gap']:.0f}px, messages {initial_count} -> {paged_count}"
 
     runner.check("50+ messages scroll pinning and history paging", check_scroll_and_paging)
+
+    def switch_channel(name, expected_msg_id):
+        browser.eval_json(
+            f"""
+            const btn = [...document.querySelectorAll('nav button, aside button')].find(b =>
+              b.textContent.trim() === {json.dumps(name)} ||
+              [...b.querySelectorAll('span')].some(s => s.textContent.trim() === {json.dumps(name)})
+            );
+            btn.click();
+            return true;
+            """
+        )
+        browser.wait_for(
+            f'return !!document.querySelector(\'main [data-msg-id="{expected_msg_id}"]\');',
+            timeout=10.0,
+            label=f"channel {name} loaded",
+        )
+        browser.wait_for(
+            """
+            const scroller = document.querySelector('main .overflow-y-auto');
+            const imgs = [...scroller.querySelectorAll('img:not(.emoji-inline)')];
+            const vids = [...scroller.querySelectorAll('video')];
+            return imgs.every(i => i.complete && i.naturalWidth > 0) && vids.every(v => v.readyState >= 1);
+            """,
+            timeout=10.0,
+            label=f"channel {name} media loaded",
+        )
+        time.sleep(0.15)
+
+    def check_channel_switch_scroll():
+        switch_channel("media-scroll", world["media_scroll_last_id"])
+        ms_pin = browser.eval_json(
+            f"""
+            const scroller = document.querySelector('main .overflow-y-auto');
+            const last = scroller.querySelector('[data-msg-id="{world["media_scroll_last_id"]}"]');
+            const sRect = scroller.getBoundingClientRect();
+            const lRect = last.getBoundingClientRect();
+            return {{
+              dist: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop,
+              lastBottomVisible: lRect.bottom <= sRect.bottom + 4,
+              count: scroller.querySelectorAll('[data-msg-id]').length,
+            }};
+            """
+        )
+        assert ms_pin["dist"] <= 2, f"#23 media-scroll not pinned to bottom: {ms_pin}"
+        assert ms_pin["lastBottomVisible"], f"#23 newest message bottom clipped: {ms_pin}"
+
+        browser.eval_json(
+            """
+            const scroller = document.querySelector('main .overflow-y-auto');
+            scroller.scrollTop = 0;
+            scroller.dispatchEvent(new Event('scroll'));
+            return true;
+            """
+        )
+        browser.wait_for(
+            "return document.body.innerText.includes('scroll-history-001');",
+            timeout=8.0,
+            label="media-scroll older history loaded",
+        )
+        time.sleep(0.15)
+        after_page = browser.eval_json(
+            """
+            const scroller = document.querySelector('main .overflow-y-auto');
+            return {
+              scrollTop: scroller.scrollTop,
+              dist: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop,
+              count: scroller.querySelectorAll('[data-msg-id]').length,
+            };
+            """
+        )
+        assert after_page["count"] > ms_pin["count"], f"#23 older messages not prepended: {after_page}"
+        assert after_page["scrollTop"] > 100 and after_page["dist"] > 200, f"#23 pagination jumped position: {after_page}"
+
+        switch_channel("general", world["tall_root_id"])
+        gen_pin = browser.eval_json(
+            """
+            const scroller = document.querySelector('main .overflow-y-auto');
+            return { dist: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop };
+            """
+        )
+        assert gen_pin["dist"] <= 2, f"#23 switching back to general not pinned: {gen_pin}"
+
+        switch_channel("media-scroll", world["media_scroll_last_id"])
+        ms_pin2 = browser.eval_json(
+            """
+            const scroller = document.querySelector('main .overflow-y-auto');
+            return { dist: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop };
+            """
+        )
+        assert ms_pin2["dist"] <= 2, f"#23 switching back to media-scroll not pinned: {ms_pin2}"
+
+        switch_channel("general", world["tall_root_id"])
+        gen_pin2 = browser.eval_json(
+            """
+            const scroller = document.querySelector('main .overflow-y-auto');
+            return { dist: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop };
+            """
+        )
+        assert gen_pin2["dist"] <= 2, f"#23 final switch to general not pinned: {gen_pin2}"
+        return f"media-scroll dist={ms_pin['dist']:.1f}px, paged scrollTop={after_page['scrollTop']:.0f}px, general dist={gen_pin2['dist']:.1f}px"
+
+    runner.check("#23 channel switching scroll-to-bottom and history position preservation", check_channel_switch_scroll)
+
+    def check_portrait_lightbox_desktop():
+        browser.eval_json(
+            f"""
+            const row = document.querySelector('main [data-msg-id="{world["portrait_id"]}"]');
+            row.scrollIntoView({{ block: 'center' }});
+            row.querySelector('button[aria-label="zoom huge-portrait.png"]').click();
+            return true;
+            """
+        )
+        browser.wait_for(
+            """
+            const img = document.querySelector('img.lightbox-img');
+            return !!img && img.complete && img.naturalWidth === 1000 && img.naturalHeight === 2400;
+            """,
+            label="portrait lightbox image loaded",
+        )
+        time.sleep(0.15)
+        fit = browser.eval_json(
+            """
+            const img = document.querySelector('img.lightbox-img');
+            const bar = document.querySelector('[role="toolbar"][aria-label="image zoom controls"]');
+            const r = img.getBoundingClientRect();
+            const b = bar.getBoundingClientRect();
+            return {
+              left: r.left,
+              top: r.top,
+              right: r.right,
+              bottom: r.bottom,
+              width: r.width,
+              height: r.height,
+              barTop: b.top,
+              barRight: b.right,
+              iw: window.innerWidth,
+              ih: window.innerHeight,
+              sw: document.documentElement.scrollWidth,
+              sh: document.documentElement.scrollHeight,
+            };
+            """
+        )
+        assert fit["left"] >= 0 and fit["top"] >= 0 and fit["right"] <= fit["iw"] and fit["bottom"] <= fit["ih"], f"#26 portrait overflows viewport: {fit}"
+        assert fit["barTop"] >= 0 and fit["barRight"] <= fit["iw"], f"#26 toolbar out of bounds: {fit}"
+        assert fit["sw"] <= fit["iw"] and fit["sh"] <= fit["ih"], f"#26 document overflow while lightbox open: {fit}"
+        shot("10-desktop-lightbox-portrait-fit.png")
+
+        browser.eval_json(
+            """
+            const btn = document.querySelector('button[aria-label="zoom in"]');
+            btn.click();
+            btn.click();
+            return true;
+            """
+        )
+        time.sleep(0.15)
+        zoomed = browser.eval_json(
+            """
+            const reset = document.querySelector('button[aria-label="reset zoom"]');
+            const img = document.querySelector('img.lightbox-img');
+            const r = img.getBoundingClientRect();
+            return {
+              label: reset.textContent.trim(),
+              transform: img.style.transform,
+              cx: Math.round(r.left + r.width / 2),
+              cy: Math.round(r.top + r.height / 2),
+            };
+            """
+        )
+        assert zoomed["label"] == "200%", f"#26 expected 200% zoom label: {zoomed}"
+        assert "scale(2)" in zoomed["transform"], f"#26 expected scale(2): {zoomed}"
+
+        browser.run("mouse", "move", str(zoomed["cx"]), str(zoomed["cy"]))
+        browser.run("mouse", "down")
+        browser.run("mouse", "move", str(zoomed["cx"] + 60), str(zoomed["cy"] + 90))
+        browser.run("mouse", "up")
+        time.sleep(0.15)
+        panned = browser.eval_json(
+            """
+            const img = document.querySelector('img.lightbox-img');
+            const m = /translate3d\\(([^,]+)px,\\s*([^,]+)px/.exec(img.style.transform || '');
+            return {
+              transform: img.style.transform,
+              tx: m ? parseFloat(m[1]) : 0,
+              ty: m ? parseFloat(m[2]) : 0,
+            };
+            """
+        )
+        assert abs(panned["tx"]) > 10 or abs(panned["ty"]) > 10, f"#26 drag-pan did not translate image: {panned}"
+        shot("11-desktop-lightbox-zoom-pan.png")
+
+        browser.eval_json('document.querySelector(\'button[aria-label="reset zoom"]\').click(); return true;')
+        time.sleep(0.15)
+        reset_info = browser.eval_json(
+            """
+            const reset = document.querySelector('button[aria-label="reset zoom"]');
+            const img = document.querySelector('img.lightbox-img');
+            return { label: reset.textContent.trim(), transform: img.style.transform };
+            """
+        )
+        assert reset_info["label"] == "100%", f"#26 reset did not return to 100%: {reset_info}"
+        assert "translate3d(0px, 0px, 0px) scale(1)" in reset_info["transform"] or "translate3d(0px, 0px, 0) scale(1)" in reset_info["transform"], f"#26 reset transform mismatch: {reset_info}"
+
+        browser.run("press", "=")
+        time.sleep(0.08)
+        assert browser.eval_json('return document.querySelector(\'button[aria-label="reset zoom"]\').textContent.trim();') == "150%"
+        browser.run("press", "0")
+        time.sleep(0.08)
+        assert browser.eval_json('return document.querySelector(\'button[aria-label="reset zoom"]\').textContent.trim();') == "100%"
+
+        browser.run("press", "Escape")
+        time.sleep(0.12)
+        assert browser.eval_json('return !document.querySelector("img.lightbox-img");'), "#26 Escape did not close lightbox"
+        return f"fit={fit['width']:.0f}x{fit['height']:.0f} in {fit['iw']}x{fit['ih']}, pan=({panned['tx']:.0f},{panned['ty']:.0f})px"
+
+    runner.check("#26 large portrait lightbox fit, zoom, pan, reset, and Escape (1280x800)", check_portrait_lightbox_desktop)
+
+    def check_drag_drop_and_upload_progress():
+        before_h = browser.eval_json(
+            'return document.querySelector("main form").getBoundingClientRect().height;'
+        )
+        browser.eval_json(
+            """
+            const form = document.querySelector('main form');
+            const dt = new DataTransfer();
+            dt.items.add(new File(['abc'], 'drop-sample.png', { type: 'image/png' }));
+            form.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt }));
+            form.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
+            return true;
+            """
+        )
+        drag_state = browser.wait_for(
+            """
+            const form = document.querySelector('main form');
+            const hasDashed = form.className.includes('border-dashed');
+            const cue = [...form.querySelectorAll('[role="status"]')].some(el => /drop to upload/i.test(el.textContent || ''));
+            return hasDashed && cue ? { hasDashed, cue, h: form.getBoundingClientRect().height } : false;
+            """,
+            label="composer dashed drop indicator",
+        )
+        assert abs(drag_state["h"] - before_h) <= 1.5, f"#27 composer height shifted on drag: {before_h} -> {drag_state['h']}"
+        shot("12-desktop-composer-dropzone.png")
+
+        browser.eval_json(
+            """
+            const form = document.querySelector('main form');
+            const dt = new DataTransfer();
+            dt.items.add(new File(['abc'], 'drop-sample.png', { type: 'image/png' }));
+            form.dispatchEvent(new DragEvent('dragleave', { bubbles: true, cancelable: true, dataTransfer: dt, relatedTarget: null }));
+            return true;
+            """
+        )
+        browser.wait_for(
+            """
+            const form = document.querySelector('main form');
+            return !form.className.includes('border-dashed') && !/drop to upload/i.test(form.textContent || '');
+            """,
+            label="composer drop indicator cleared",
+        )
+
+        browser.eval_json(
+            """
+            window.__uploadLog = [];
+            const main = document.querySelector('main');
+            const record = () => {
+              const bar = main.querySelector('[role="progressbar"][aria-label="upload progress"]');
+              if (bar) {
+                window.__uploadLog.push({
+                  now: Number(bar.getAttribute('aria-valuenow')),
+                  text: bar.parentElement?.textContent?.trim() || '',
+                });
+              }
+            };
+            window.__uploadObs = new MutationObserver(record);
+            window.__uploadObs.observe(main, { childList: true, subtree: true, attributes: true, characterData: true });
+            return true;
+            """
+        )
+        tmp_upload = out_dir / "_tmp_upload_progress.png"
+        tmp_upload.write_bytes(make_png(900, 900, (70, 140, 210), (110, 175, 235), compress_level=0))
+        try:
+            browser.run("upload", 'main input[type="file"]', str(tmp_upload))
+            browser.wait_for(
+                'return (document.querySelector("main textarea")?.value || "").includes("![_tmp_upload_progress.png](/api/media/");',
+                timeout=12.0,
+                label="uploaded markdown inserted into composer",
+            )
+            browser.wait_for(
+                'return !document.querySelector(\'main [role="progressbar"][aria-label="upload progress"]\');',
+                timeout=5.0,
+                label="upload progress cleared after finish",
+            )
+        finally:
+            tmp_upload.unlink(missing_ok=True)
+
+        upload_log = browser.eval_json(
+            """
+            window.__uploadObs?.disconnect();
+            const ta = document.querySelector('main textarea');
+            const inserted = ta.value;
+            const d = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
+            d.set.call(ta, '');
+            ta.dispatchEvent(new Event('input', { bubbles: true }));
+            return { log: window.__uploadLog || [], inserted };
+            """
+        )
+        assert len(upload_log["log"]) >= 1, f"#27 upload progress bar was never rendered: {upload_log}"
+        assert any("uploading _tmp_upload_progress.png" in entry["text"] for entry in upload_log["log"]), f"#27 missing uploading label: {upload_log}"
+        return f"dropzone verified (h={before_h:.0f}px), progress events={len(upload_log['log'])}"
+
+    runner.check("#27 drag-and-drop indicator and live upload progress", check_drag_drop_and_upload_progress)
 
     def check_pins_panel():
         browser.eval_json(
@@ -1273,7 +1621,55 @@ def run_suite(browser, base_url, world, out_dir, runner):
         assert t_metrics["tableSW"] > t_metrics["tableCW"], f"mobile thread table not scrollable: {t_metrics}"
         ov_thread = assert_no_horizontal_overflow(browser, "mobile 390x844 thread")
         shot("09-mobile-390x844-thread.png")
-        return f"channel overflow={ov_chan} (table={table_info['sw']}/{table_info['cw']}px), thread replies={t_metrics['listH']:.0f}px overflow={ov_thread}"
+        browser.run("press", "Escape")
+        time.sleep(0.15)
+
+        browser.eval_json(
+            f"""
+            const row = document.querySelector('main [data-msg-id="{world["portrait_id"]}"]');
+            row.scrollIntoView({{ block: 'center' }});
+            row.querySelector('button[aria-label="zoom huge-portrait.png"]').click();
+            return true;
+            """
+        )
+        browser.wait_for(
+            """
+            const img = document.querySelector('img.lightbox-img');
+            return !!img && img.complete && img.naturalWidth === 1000 && img.naturalHeight === 2400;
+            """,
+            label="mobile portrait lightbox loaded",
+        )
+        time.sleep(0.15)
+        mob_fit = browser.eval_json(
+            """
+            const img = document.querySelector('img.lightbox-img');
+            const bar = document.querySelector('[role="toolbar"][aria-label="image zoom controls"]');
+            const r = img.getBoundingClientRect();
+            const b = bar.getBoundingClientRect();
+            return {
+              left: r.left,
+              top: r.top,
+              right: r.right,
+              bottom: r.bottom,
+              width: r.width,
+              height: r.height,
+              barTop: b.top,
+              barRight: b.right,
+              iw: window.innerWidth,
+              ih: window.innerHeight,
+              sw: document.documentElement.scrollWidth,
+              sh: document.documentElement.scrollHeight,
+            };
+            """
+        )
+        assert mob_fit["left"] >= 0 and mob_fit["top"] >= 0 and mob_fit["right"] <= mob_fit["iw"] and mob_fit["bottom"] <= mob_fit["ih"], f"#26 mobile portrait overflows viewport: {mob_fit}"
+        assert mob_fit["barTop"] >= 0 and mob_fit["barRight"] <= mob_fit["iw"], f"#26 mobile toolbar out of bounds: {mob_fit}"
+        assert mob_fit["sw"] <= mob_fit["iw"] and mob_fit["sh"] <= mob_fit["ih"], f"#26 mobile document overflow while lightbox open: {mob_fit}"
+        shot("13-mobile-lightbox-portrait.png")
+        browser.run("press", "Escape")
+        time.sleep(0.12)
+        assert browser.eval_json('return !document.querySelector("img.lightbox-img");'), "#26 mobile Escape did not close lightbox"
+        return f"channel overflow={ov_chan} (table={table_info['sw']}/{table_info['cw']}px), thread replies={t_metrics['listH']:.0f}px overflow={ov_thread}, mobile lightbox={mob_fit['width']:.0f}x{mob_fit['height']:.0f}"
 
     runner.check("viewport 390x844 mobile wide table and tall thread", check_mobile)
 
