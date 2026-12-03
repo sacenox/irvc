@@ -1,4 +1,5 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
+import { Button as SdkButton } from "@ui-sdk/react/button";
 import { cn } from "cn";
 
 export type Variant = "primary" | "secondary" | "ghost" | "danger";
@@ -10,9 +11,13 @@ export function Button({
   className,
   type = "button",
   ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; size?: Size }) {
+}: Omit<ComponentProps<typeof SdkButton>, "className"> & {
+  variant?: Variant;
+  size?: Size;
+  className?: string;
+}) {
   return (
-    <button
+    <SdkButton
       type={type}
       className={cn("btn", `btn-${variant}`, `btn-${size}`, className)}
       {...props}
@@ -20,8 +25,6 @@ export function Button({
   );
 }
 
-// IconButton is a square button. `label` is required: it is the only thing
-// screen readers and tooltips have to go on.
 export function IconButton({
   label,
   variant = "ghost",
@@ -29,27 +32,22 @@ export function IconButton({
   className,
   children,
   ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & {
+}: Omit<ComponentProps<typeof SdkButton>, "className" | "children"> & {
   label: string;
   variant?: Variant;
   size?: Size;
+  className?: string;
   children: ReactNode;
 }) {
   return (
-    <button
+    <SdkButton
       type="button"
       aria-label={label}
       title={label}
-      className={cn(
-        "btn",
-        `btn-${variant}`,
-        "icon-btn",
-        `icon-btn-${size}`,
-        className,
-      )}
+      className={cn("btn", `btn-${variant}`, "icon-btn", `icon-btn-${size}`, className)}
       {...props}
     >
       {children}
-    </button>
+    </SdkButton>
   );
 }

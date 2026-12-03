@@ -1,12 +1,6 @@
+@layer ui-sdk;
+
 @import "tailwindcss";
-
-/* ─────────────────────────────────────────────────────────────────────────
-   Semantic design tokens.
-
-   Everything in the UI is expressed in terms of these roles, never raw
-   colors. Palettes (below) and per-user overrides both just set these
-   variables, so a component written once re-themes for free.
-   ───────────────────────────────────────────────────────────────────────── */
 
 @theme inline {
   --font-sans: ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace;
@@ -24,11 +18,6 @@
   --color-scrim: var(--scrim);
 }
 
-/* ── palette ───────────────────────────────────────────────────────────── */
-
-/* The palette variables are written by applyTheme() in lib/theme.ts, expanded
-   from a fruit scheme (built-in in lib/fruit.ts, or a picked terminal scheme)
-   plus the user's overrides. Only the scrim, a plain dimming overlay, is fixed. */
 :root {
   --scrim: rgb(0 0 0 / 0.5);
 }
@@ -36,8 +25,6 @@
 .dark {
   --scrim: rgb(0 0 0 / 0.65);
 }
-
-/* ── base ──────────────────────────────────────────────────────────────── */
 
 @layer base {
   html {
@@ -84,15 +71,9 @@
   }
 }
 
-/* ── components ──────────────────────────────────────────────────────────
-   The shared vocabulary. Feature code composes these classes (usually via
-   the wrappers in src/ui) instead of inventing its own Tailwind recipes.
-   ───────────────────────────────────────────────────────────────────────── */
-
 @layer components {
-  /* buttons */
   .btn {
-    @apply inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md border border-transparent px-3 text-sm font-medium whitespace-nowrap select-none transition-colors outline-none disabled:pointer-events-none disabled:opacity-40;
+    @apply inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md border border-transparent px-3 text-sm font-medium whitespace-nowrap select-none transition-colors outline-none disabled:pointer-events-none disabled:opacity-40 data-disabled:pointer-events-none data-disabled:opacity-40;
   }
   .btn-primary {
     @apply bg-accent text-accent-fg hover:brightness-110;
@@ -131,9 +112,8 @@
     @apply size-4 shrink-0;
   }
 
-  /* inputs */
   .input {
-    @apply w-full rounded-md border border-line bg-raised px-3 text-sm text-fg outline-none transition-colors focus:border-accent;
+    @apply w-full rounded-md border border-line bg-raised px-3 text-sm text-fg outline-none transition-colors focus:border-accent data-disabled:opacity-40;
   }
   .input-md {
     @apply h-9;
@@ -142,27 +122,103 @@
     @apply h-11 text-base;
   }
 
-  /* surfaces */
   .menu {
-    @apply min-w-44 rounded-lg border border-line bg-raised p-1 shadow-xl;
+    @apply min-w-44 rounded-lg border border-line bg-raised p-1 text-fg shadow-xl outline-none;
   }
   .menu-item {
-    @apply flex w-full items-center gap-2.5 rounded px-2.5 py-2 text-left text-sm text-fg transition-colors hover:bg-surface;
+    @apply flex w-full cursor-pointer items-center gap-2.5 rounded px-2.5 py-2 text-left text-sm text-fg transition-colors outline-none hover:bg-surface data-highlighted:bg-surface data-disabled:pointer-events-none data-disabled:opacity-40;
   }
   .menu-item-danger {
-    @apply text-danger hover:bg-danger/10;
+    @apply text-danger hover:bg-danger/10 data-highlighted:bg-danger/10;
   }
   .divider {
     @apply my-1 h-px bg-line;
   }
 
-  /* transient errors, driven by src/lib/toast.ts */
-  .toast {
-    @apply max-w-[min(28rem,100%)] rounded-md border border-danger/40 bg-raised px-3 py-1.5 text-xs break-words text-danger shadow-lg;
-    animation: toast 5s ease-out forwards;
+  .popover {
+    @apply rounded-lg border border-line bg-raised text-fg shadow-xl outline-none;
   }
 
-  /* sidebar rows */
+  .select-content {
+    @apply min-w-(--anchor-width) max-h-[min(18rem,var(--available-height))] overflow-y-auto rounded-lg border border-line bg-raised p-1 text-fg shadow-xl outline-none;
+  }
+  .select-item {
+    @apply flex w-full cursor-pointer items-center justify-between gap-2 rounded px-2.5 py-1.5 text-left text-sm text-fg outline-none data-highlighted:bg-surface data-selected:text-accent data-disabled:pointer-events-none data-disabled:opacity-40;
+  }
+
+  .dialog-backdrop {
+    @apply fixed inset-0 bg-scrim;
+  }
+  .dialog-panel {
+    @apply fixed top-1/2 left-1/2 w-[min(24rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-lg border border-line bg-raised p-4 text-fg shadow-xl outline-none;
+  }
+
+  .segmented {
+    @apply relative isolate flex rounded-md border border-line bg-surface p-0.5;
+  }
+  .segmented-indicator {
+    position: absolute;
+    z-index: -1;
+    top: var(--segmented-control-indicator-top);
+    left: var(--segmented-control-indicator-left);
+    width: var(--segmented-control-indicator-width);
+    height: var(--segmented-control-indicator-height);
+    @apply rounded bg-accent transition-[top,left,width,height] duration-150;
+  }
+  .segmented-indicator:not([data-visible]) {
+    opacity: 0;
+  }
+  .segmented-indicator[data-activation-direction="none"] {
+    transition: none;
+  }
+  .segmented-item {
+    @apply inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded px-3 text-sm font-medium text-muted transition-colors outline-none hover:text-fg data-checked:text-accent-fg;
+  }
+
+  .slider-control {
+    @apply relative flex h-6 w-full cursor-pointer touch-none items-center select-none data-disabled:pointer-events-none data-disabled:opacity-40;
+  }
+  .slider-track {
+    @apply relative h-1.5 w-full rounded-full bg-line;
+  }
+  .slider-indicator {
+    @apply h-full rounded-full bg-accent;
+  }
+  .slider-thumb {
+    top: 50%;
+    translate: -50% -50%;
+    @apply size-4 rounded-full border-2 border-accent bg-raised shadow-sm transition-transform data-dragging:scale-110;
+  }
+  .slider-thumb:has(:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .toast-region {
+    margin-top: 0.75rem;
+    width: min(28rem, calc(100vw - 2rem));
+    gap: 0.375rem;
+    align-items: center;
+  }
+  .toast {
+    @apply pointer-events-auto flex w-fit max-w-full items-center gap-2 rounded-md border border-line bg-raised px-3 py-1.5 text-xs break-words text-fg shadow-lg transition-[opacity,translate] duration-150 select-none;
+    translate: var(--toast-swipe-x, 0px) var(--toast-swipe-y, 0px);
+  }
+  .toast[data-type="error"] {
+    @apply border-danger/40 text-danger;
+  }
+  .toast[data-type="success"] {
+    @apply border-accent/50 text-fg;
+  }
+  .toast[data-starting-style],
+  .toast[data-ending-style] {
+    opacity: 0;
+    translate: var(--toast-swipe-x, 0px) -4px;
+  }
+  .toast[data-swiping] {
+    transition: none;
+  }
+
   .row {
     @apply flex min-w-0 items-center gap-2 rounded-md px-2 py-2 text-left text-sm text-muted transition-colors hover:bg-raised hover:text-fg;
   }
@@ -183,7 +239,6 @@
     @apply px-2 text-[0.7rem] font-medium tracking-[0.14em] text-faint uppercase;
   }
 
-  /* markdown */
   .md {
     @apply text-sm leading-6 break-words;
   }
@@ -247,7 +302,7 @@
   .md td {
     @apply border border-line px-2 py-1 text-left;
   }
-  .md img:not(.emoji-inline),
+  .md img:not(.emoji-inline, .lightbox-img),
   .md video {
     @apply my-1 max-h-80 max-w-full rounded-md border border-line;
   }
@@ -267,21 +322,5 @@
   scrollbar-width: none;
   &::-webkit-scrollbar {
     display: none;
-  }
-}
-
-/* Fade in, hold, fade out, so a toast is gone before toast.ts drops it at 5s. */
-@keyframes toast {
-  0% {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  3%,
-  90% {
-    opacity: 1;
-    transform: translateY(0);
-  }
-  100% {
-    opacity: 0;
   }
 }

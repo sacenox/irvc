@@ -1,7 +1,22 @@
-import { useEffect, useRef, useState } from "react";
-import { Moon, Sun, Trash2, Upload } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Check, ChevronDown, Moon, Sun, Trash2, Upload } from "lucide-react";
 import { Room } from "livekit-client";
-import { Button, Field, IconButton, Section, Select, TextInput, Toggle } from "@/ui";
+import {
+  Combobox,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxItemIndicator,
+  ComboboxList,
+  ComboboxTrigger,
+} from "@ui-sdk/react/combobox";
+import {
+  SegmentedControl,
+  SegmentedControlIndicator,
+  SegmentedControlItem,
+} from "@ui-sdk/react/segmented-control";
+import { Button, Field, IconButton, Section, Select, Slider, TextInput, Toggle } from "@/ui";
 import { deleteEmoji, uploadEmoji } from "../lib/api";
 import { useEmojis } from "../lib/emoji";
 import type {
@@ -10,7 +25,7 @@ import type {
   ScreenShareQuality,
   Settings as Prefs,
 } from "../lib/settings";
-import { toast } from "../lib/toast";
+import { toast, toastInfo } from "../lib/toast";
 import {
   TOKENS,
   effective,
@@ -27,7 +42,6 @@ import { useMicPreview, type Voice } from "../lib/voice";
 const minDb = -60;
 const maxDb = -10;
 
-// dbPct maps a dBFS value onto 0..100 across the slider's range.
 const dbPct = (db: number) => Math.max(0, Math.min(1, (db - minDb) / (maxDb - minDb))) * 100;
 
 const audioPresets: { value: AudioPresetName; label: string }[] = [
@@ -39,8 +53,6 @@ const audioPresets: { value: AudioPresetName; label: string }[] = [
   { value: "musicHighQualityStereo", label: "high quality stereo · 128 kbps" },
 ];
 
-// useDevices lists available input/output devices. Labels stay blank until the
-// user grants mic permission (i.e. joins voice), which is fine.
 function useDevices(kind: MediaDeviceKind) {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   useEffect(() => {
@@ -81,8 +93,6 @@ export default function SettingsView({
 }) {
   const mics = useDevices("audioinput");
   const speakers = useDevices("audiooutput");
-  // Outside a call there is no published track to meter, so open the mic for a
-  // preview. In a call, reuse the live level to avoid capturing twice.
   const preview = useMicPreview(settings, voice.status !== "live");
   const meter = voice.status === "live" ? voice.micLevel : preview;
   const { prefs, setMode, setPreset, setToken, setScheme, setSkittles } = theme;
@@ -128,17 +138,23 @@ export default function SettingsView({
             </Field>
           </>
         ) : (
-          <div className="mt-2 flex gap-2 px-2">
-            {(["light", "dark"] as const).map((m) => (
-              <Button
-                key={m}
-                variant={prefs.mode === m ? "primary" : "secondary"}
-                className="flex-1"
-                onClick={() => setMode(m)}
-              >
-                {m === "light" ? <Sun /> : <Moon />} {m}
-              </Button>
-            ))}
+          <div className="mt-2 px-2">
+            <SegmentedControl
+              aria-label="color mode"
+              value={prefs.mode}
+              onValueChange={(next) => {
+                if (next === "light" || next === "dark") setMode(next);
+              }}
+              className="segmented"
+            >
+              <SegmentedControlIndicator className="segmented-indicator" />
+              <SegmentedControlItem value="light" className="segmented-item">
+                <Sun size={14} aria-hidden="true" /> light
+              </SegmentedControlItem>
+              <SegmentedControlItem value="dark" className="segmented-item">
+                <Moon size={14} aria-hidden="true" /> dark
+              </SegmentedControlItem>
+            </SegmentedControl>
           </div>
         )}
       </Section>
@@ -192,14 +208,13 @@ export default function SettingsView({
           <Level meter={meter} threshold={settings.gateThreshold} />
         </div>
         <div className="px-2">
-          <input
-            type="range"
+          <Slider
             min={minDb}
             max={maxDb}
             step={1}
             value={settings.gateThreshold}
-            onChange={(e) => update({ gateThreshold: Number(e.target.value) })}
-            className="w-full accent-[var(--accent)]"
+            label="voice activation threshold"
+            onChange={(v) => update({ gateThreshold: v })}
           />
         </div>
         <p className="px-2 text-xs text-faint">transmits above {settings.gateThreshold} dB</p>
@@ -287,8 +302,6 @@ function ColorField({
   override?: string;
   onChange: (color: string) => void;
 }) {
-  // Re-read the palette after the theme has been applied to the DOM, so the
-  // swatch never shows the previous mode's or preset's colors.
   const [value, setValue] = useState(() => effective(token));
   useEffect(() => setValue(effective(token)), [token, override, mode, preset]);
   return (
@@ -305,8 +318,6 @@ function ColorField({
   );
 }
 
-// Level draws the live mic level and marks where the gate threshold sits, so
-// the slider can be placed above the room's background noise.
 function Level({ meter, threshold }: { meter: () => number; threshold: number }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -327,42 +338,63 @@ function Level({ meter, threshold }: { meter: () => number; threshold: number })
   );
 }
 
-// SchemePicker is a text box with native autocomplete over the bundled terminal
-// schemes. The list is a separate chunk, only fetched once the box is used.
 function SchemePicker({ current, onPick }: { current?: string; onPick: (s: Scheme) => void }) {
   const [schemes, setSchemes] = useState<Scheme[]>([]);
-  const [text, setText] = useState(current ?? "");
-
-  useEffect(() => setText(current ?? ""), [current]);
+  const names = useMemo(() => schemes.map((s) => s.n), [schemes]);
 
   function load() {
-    if (!schemes.length)
+    if (!schemes.length) {
       import("../lib/schemes.json").then((m) => setSchemes(m.default as Scheme[]));
-  }
-
-  function change(v: string) {
-    setText(v);
-    const hit = schemes.find((s) => s.n.toLowerCase() === v.trim().toLowerCase());
-    if (hit) onPick(hit);
+    }
   }
 
   return (
-    <>
-      <TextInput
-        list="schemes"
-        value={text}
-        placeholder="search…"
-        autoComplete="off"
-        spellCheck={false}
-        onFocus={load}
-        onChange={(e) => change(e.target.value)}
-      />
-      <datalist id="schemes">
-        {schemes.map((s) => (
-          <option key={s.n} value={s.n} />
-        ))}
-      </datalist>
-    </>
+    <Combobox
+      items={names}
+      value={current ?? null}
+      autoHighlight
+      onOpenChange={(open) => {
+        if (open) load();
+      }}
+      onValueChange={(next) => {
+        if (typeof next !== "string") return;
+        const hit = schemes.find((s) => s.n === next);
+        if (hit) onPick(hit);
+      }}
+    >
+      <div className="relative flex items-center">
+        <ComboboxInput
+          placeholder="search schemes…"
+          autoComplete="off"
+          spellCheck={false}
+          onFocus={load}
+          className="input input-md pr-9"
+        />
+        <ComboboxTrigger
+          aria-label="show schemes"
+          className="absolute right-1 inline-flex size-7 items-center justify-center rounded text-faint hover:text-fg"
+        >
+          <ChevronDown size={14} aria-hidden="true" />
+        </ComboboxTrigger>
+      </div>
+      <ComboboxContent sideOffset={4} collisionPadding={8} className="select-content">
+        <ComboboxEmpty className="hidden px-2.5 py-2 text-xs text-faint data-empty:block">
+          no matching schemes
+        </ComboboxEmpty>
+        <ComboboxList>
+          {(state) =>
+            (state.items as string[]).map((name) => (
+              <ComboboxItem key={name} value={name} label={name} className="select-item">
+                <span className="min-w-0 truncate">{name}</span>
+                <ComboboxItemIndicator className="shrink-0 text-accent">
+                  <Check size={14} aria-hidden="true" />
+                </ComboboxItemIndicator>
+              </ComboboxItem>
+            ))
+          }
+        </ComboboxList>
+      </ComboboxContent>
+    </Combobox>
   );
 }
 
@@ -388,7 +420,7 @@ function CustomEmojisSection({ trusted }: { trusted: boolean }) {
       setName("");
       setFile(null);
       if (fileRef.current) fileRef.current.value = "";
-      toast(`added :${created.name}:`);
+      toastInfo(`added :${created.name}:`);
     } catch (e) {
       toast(e instanceof Error ? e.message : "could not upload emoji");
     } finally {
@@ -400,7 +432,7 @@ function CustomEmojisSection({ trusted }: { trusted: boolean }) {
     try {
       await deleteEmoji(emojiName);
       remove(emojiName);
-      toast(`removed :${emojiName}:`);
+      toastInfo(`removed :${emojiName}:`);
     } catch (e) {
       toast(e instanceof Error ? e.message : "could not delete emoji");
     }
@@ -412,7 +444,7 @@ function CustomEmojisSection({ trusted }: { trusted: boolean }) {
         <div className="flex flex-wrap items-center gap-2 px-2 pb-2">
           <TextInput
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onValueChange={setName}
             placeholder="shortcode (e.g. shipit)"
             aria-label="emoji shortcode"
             className="min-w-40 flex-1"

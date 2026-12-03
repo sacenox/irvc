@@ -1,16 +1,21 @@
-import { useToasts } from "../lib/toast";
+import { X } from "lucide-react";
+import { Toast, ToastClose, ToastRegion, ToastTitle } from "@ui-sdk/react/toast";
+import { toaster } from "../lib/toast";
 
-// Toasts is the one place transient errors surface. It sits at the top of the
-// window, out of the composer's way, and is inert to the pointer.
 export default function Toasts() {
-  const toasts = useToasts();
   return (
-    <div className="pointer-events-none fixed inset-x-0 top-3 z-50 flex flex-col items-center gap-1 px-4">
-      {toasts.map((t) => (
-        <div key={t.id} role="status" className="toast">
-          {t.text}
-        </div>
-      ))}
-    </div>
+    <ToastRegion toaster={toaster} side="top" align="center" expanded className="toast-region">
+      {() => (
+        <Toast className="toast">
+          <ToastTitle className="min-w-0 flex-1" />
+          <ToastClose
+            aria-label="dismiss notification"
+            className="inline-flex size-4 shrink-0 items-center justify-center rounded opacity-70 transition-opacity hover:opacity-100"
+          >
+            <X size={12} aria-hidden="true" />
+          </ToastClose>
+        </Toast>
+      )}
+    </ToastRegion>
   );
 }
