@@ -21,3 +21,9 @@ web/dist/
 /irvc.db-wal
 /media/
 /fruit/*.yml
+/emojis/*.png
+/emojis/*.jpg
+/emojis/*.jpeg
+/emojis/*.gif
+/emojis/*.webp
+/emojis/CREDITS.json

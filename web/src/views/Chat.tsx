@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AtSign,
   Bell,
@@ -16,8 +16,9 @@ import {
 } from "lucide-react";
 import { cn } from "cn";
 import { Button, Centered, IconButton, Menu as MenuPrimitive, MenuItem } from "@/ui";
-import { api } from "../lib/api";
+import { api, fetchEmojis } from "../lib/api";
 import { firstChannel, isChat } from "../lib/channels";
+import { EmojiContext } from "../lib/emoji";
 import { groupMentions, mentionMuted, useMentions } from "../lib/mentions";
 import { usePresence } from "../lib/presence";
 import { useSettings } from "../lib/settings";
@@ -26,6 +27,7 @@ import { toast } from "../lib/toast";
 import { beep, useVoice, type VoiceState } from "../lib/voice";
 import type {
   Channel,
+  CustomEmoji,
   GroupMention,
   Message,
   MessagePage,
@@ -157,8 +159,51 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
   const { settings, update } = useSettings();
   const [typing, setTyping] = useState<Record<number, Record<string, number>>>({});
   const lastTypingSent = useRef({ channel: 0, at: 0 });
+  const [customEmojisEnabled, setCustomEmojisEnabled] = useState(true);
+  const [customEmojis, setCustomEmojis] = useState<CustomEmoji[]>([]);
   const mentions = useMentions(selectedId);
   const readMentions = mentions.markRead;
+
+  useEffect(() => {
+    fetchEmojis()
+      .then((res) => {
+        setCustomEmojisEnabled(res.enabled);
+        setCustomEmojis(res.emojis);
+      })
+      .catch(() => {});
+  }, []);
+
+  const addCustomEmoji = useCallback((emoji: CustomEmoji) => {
+    setCustomEmojis((prev) =>
+      [...prev.filter((e) => e.name !== emoji.name), emoji].sort((a, b) =>
+        a.name.localeCompare(b.name),
+      ),
+    );
+  }, []);
+
+  const removeCustomEmoji = useCallback((name: string) => {
+    setCustomEmojis((prev) => prev.filter((e) => e.name !== name));
+  }, []);
+
+  const emojiStore = useMemo(
+    () => ({
+      enabled: customEmojisEnabled,
+      custom: customEmojis,
+      byName: new Map(customEmojis.map((e) => [e.name, e])),
+      showCustom: customEmojisEnabled && settings.showCustomEmojis,
+      autocomplete: settings.emojiAutocomplete,
+      add: addCustomEmoji,
+      remove: removeCustomEmoji,
+    }),
+    [
+      customEmojisEnabled,
+      customEmojis,
+      settings.showCustomEmojis,
+      settings.emojiAutocomplete,
+      addCustomEmoji,
+      removeCustomEmoji,
+    ],
+  );
 
   const markRead = useCallback(
     (id: number) => {
@@ -262,6 +307,10 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
         }));
       } else if (ev.type === "ring_end" && ev.channelId) {
         setRinging((r) => (r === ev.channelId ? null : r));
+      } else if (ev.type === "emoji_add" && ev.emoji) {
+        addCustomEmoji(ev.emoji);
+      } else if (ev.type === "emoji_delete" && ev.emojiName) {
+        removeCustomEmoji(ev.emojiName);
       } else if ((ev.type === "pin" || ev.type === "unpin") && ev.message) {
         const pinned = ev.message;
         if (pinned.channelId !== selectedId.current) return;
@@ -775,301 +824,262 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
   const inCall = selected?.type === "dm" && voice.channel?.id === selected.id;
 
   return (
-    <div className="flex h-dvh overflow-hidden">
-      {sidebarOpen && (
-        <div
-          className="fixed inset-0 z-30 bg-scrim md:hidden"
-          onClick={() => setSidebarOpen(false)}
-        />
-      )}
-      <div
-        inert={!sidebarOpen}
-        className={cn(
-          "z-40 w-64 shrink-0 transition-transform duration-200",
-          "max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:w-[80vw] max-md:max-w-72",
-          !sidebarOpen && "max-md:-translate-x-full",
-        )}
-      >
-        <Sidebar
-          channels={channels.filter(
-            (c) => c.type !== "dm" || !hiddenDms.includes(c.id) || unread[c.id],
-          )}
-          unread={unread}
-          selected={selected}
-          mentions={mentions.unread
-            .filter((u) => !mentionMuted(settings, u.channelId, u.kind))
-            .reduce((sum, u) => sum + u.count, 0)}
-          mentionsOpen={view === "mentions"}
-          mutedMentions={settings.mutedMentions}
-          onOpenMentions={openMentions}
-          onToggleMute={toggleMute}
-          users={users}
-          online={online}
-          username={user.username}
-          trusted={user.trusted}
-          voice={voice}
-          voiceRooms={voiceRooms}
-          deafened={settings.deafened}
-          onDeafen={(v) => update({ deafened: v })}
-          openShare={openShare}
-          onOpenShare={showShare}
-          onSelect={open}
-          onSelectUser={selectUser}
-          onCloseDM={(dm) => {
-            setHiddenDms((ids) => (ids.includes(dm.id) ? ids : [...ids, dm.id]));
-            if (selected?.id === dm.id) setSelected(firstChannel(channels));
-          }}
-          onCreateGroup={createGroup}
-          onAddMember={addMember}
-          onLeaveGroup={leaveGroup}
-          onCreateChannel={createChannel}
-          onDeleteChannel={deleteChannel}
-          onOpenSettings={() => {
-            setView("settings");
-            if (!desktop.current) setSidebarOpen(false);
-          }}
-          onLogout={logout}
-        />
-      </div>
-
-      <main className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-12 shrink-0 items-center gap-1.5 border-b border-line px-2 md:px-3">
-          <IconButton
-            label={sidebarOpen ? "close navigation" : "open navigation"}
-            className="md:hidden"
-            onClick={() => setSidebarOpen((v) => !v)}
-          >
-            <Menu />
-          </IconButton>
-          {view === "settings" ? (
-            <>
-              <SettingsIcon size={16} className="text-faint" />
-              <span className="truncate text-sm font-medium">settings</span>
-            </>
-          ) : view === "mentions" ? (
-            <>
-              <Bell size={16} className="text-faint" />
-              <span className="truncate text-sm font-medium">mentions</span>
-            </>
-          ) : showingShare && share ? (
-            <>
-              <ScreenShare size={16} className="text-faint" />
-              <span className="truncate text-sm font-medium">
-                {share.self ? "your screen" : `${share.name}'s screen`}
-              </span>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="ml-auto"
-                onClick={() => setOpenShare(null)}
-              >
-                close
-              </Button>
-            </>
-          ) : (
-            <>
-              {shown &&
-                (shown.type === "dm" ? (
-                  <AtSign size={16} className="text-faint" />
-                ) : shown.type === "group" ? (
-                  <Users size={16} className="text-faint" />
-                ) : (
-                  <Hash size={16} className="text-faint" />
-                ))}
-              <span className="truncate text-sm font-medium">{shown?.name}</span>
-              <div className="ml-auto flex items-center gap-1">
-                {pins.length > 0 && (
-                  <IconButton
-                    label={showPins ? "hide pinned messages" : "show pinned messages"}
-                    variant={showPins ? "secondary" : "ghost"}
-                    size="sm"
-                    onClick={() => {
-                      setShowPins((v) => !v);
-                      setThread(null);
-                    }}
-                  >
-                    <Pin />
-                  </IconButton>
-                )}
-                {selected?.type === "dm" && (
-                  <IconButton
-                    label={
-                      inCall
-                        ? "leave call"
-                        : ringing === selected.id
-                          ? "answer call"
-                          : "start video call"
-                    }
-                    variant={inCall ? "danger" : ringing === selected.id ? "primary" : "ghost"}
-                    size="sm"
-                    onClick={() => (inCall ? voice.leave() : startCall(selected))}
-                  >
-                    {inCall ? <PhoneOff /> : <Video />}
-                  </IconButton>
-                )}
-                {user.trusted && selected?.type === "text" && !selected.permanent && (
-                  <MenuPrimitive
-                    trigger={
-                      <IconButton label="channel actions" size="sm">
-                        <MoreHorizontal />
-                      </IconButton>
-                    }
-                  >
-                    {(close) => (
-                      <MenuItem danger onClick={() => (close(), deleteChannel(selected))}>
-                        <Trash2 size={14} /> delete channel
-                      </MenuItem>
-                    )}
-                  </MenuPrimitive>
-                )}
-              </div>
-            </>
-          )}
-          {!connected && <span className="ml-auto pr-1 text-xs text-faint">reconnecting…</span>}
-        </header>
-
-        {view === "settings" ? (
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            <SettingsView settings={settings} update={update} voice={voice} theme={theme} />
-          </div>
-        ) : view === "mentions" ? (
-          <MentionsView
-            mentions={mentions.mentions.filter(
-              (n) => !mentionMuted(settings, n.channel.id, n.kind),
-            )}
-            hasMore={mentions.hasMore}
-            collapsed={collapsed}
-            onToggleImages={toggleImages}
-            onLoadOlder={mentions.loadOlder}
-            onOpen={(c) => open(channels.find((x) => x.id === c.id) ?? c)}
+    <EmojiContext.Provider value={emojiStore}>
+      <div className="flex h-dvh overflow-hidden">
+        {sidebarOpen && (
+          <div
+            className="fixed inset-0 z-30 bg-scrim md:hidden"
+            onClick={() => setSidebarOpen(false)}
           />
-        ) : showingShare && share ? (
-          <ScreenShareView track={share.track} />
-        ) : isChat(selected) && shown ? (
-          <div className="relative flex min-h-0 flex-1">
-            <div className="flex min-w-0 flex-1 flex-col">
-              {inCall && <CallView voice={voice} className="flex-[3]" />}
-              <div
-                className={cn(
-                  "flex min-h-0 flex-1 flex-col",
-                  inCall && "flex-[1] border-t border-line",
-                )}
-              >
-                <MessageList
-                  key={selected.id}
-                  messages={messages}
-                  hasMore={hasMore}
-                  loadingOlder={loadingOlder}
-                  username={user.username}
-                  mutedMentions={groupMentions.filter((kind) =>
-                    mentionMuted(settings, selected.id, kind),
-                  )}
-                  collapsed={collapsed}
-                  previewCollapsed={previewCollapsed}
-                  hidePreviews={settings.hidePreviews}
-                  onTogglePreview={togglePreview}
-                  onRemovePreview={removePreview}
-                  editing={editing?.pane ? null : editing}
-                  activeId={active?.message.id ?? null}
-                  highlightedId={highlightedId}
-                  onSelect={(m, anchor) => openActions(m, anchor, false)}
-                  onJumpTo={(id) => jumpToMessage(id, false)}
-                  onOpenThread={openThread}
-                  onLoadOlder={loadOlder}
-                  onToggleImages={toggleImages}
-                  onEditBody={(body) => setEditing((e) => (e ? { ...e, body } : e))}
-                  onCancelEdit={() => setEditing(null)}
-                  onSaveEdit={saveEdit}
-                />
-                <div
-                  className="h-5 shrink-0 truncate px-3 text-xs text-faint md:px-4"
-                  aria-live="polite"
-                >
-                  {settings.typingIndicator &&
-                    typingLabel(Object.keys(typing[selected.id] ?? {}).sort())}
-                </div>
-                {active && !editing && (
-                  <MessageActions
-                    message={active.message}
-                    anchor={active.anchor}
-                    own={active.message.username === user.username}
-                    pinned={pins.some((p) => p.id === active.message.id)}
-                    onReact={(r) => react(active.message, r)}
-                    onReply={() => startReply(active.message, active.pane)}
-                    onThread={
-                      !active.message.threadRootId ? () => openThread(active.message) : undefined
-                    }
-                    onPin={() => togglePin(active.message)}
-                    onEdit={() => startEdit(active.message, active.pane)}
-                    onDelete={() => deleteMessage(active.message)}
-                    onRemovePreview={() => removePreview(active.message)}
-                    onClose={() => setActive(null)}
-                  />
-                )}
-                <Composer
-                  channel={shown}
-                  users={users}
-                  replyTo={replyTo}
-                  onCancelReply={() => setReplyTo(null)}
-                  onEditLast={startEditLast}
-                  onTyping={sendTyping}
-                  onCollapse={collapseAll}
-                />
-              </div>
-            </div>
-            {thread && (
-              <ThreadPane
-                channel={shown}
-                root={thread.root}
-                replies={thread.replies}
-                users={users}
-                username={user.username}
-                mutedMentions={groupMentions.filter((kind) =>
-                  mentionMuted(settings, selected.id, kind),
-                )}
-                collapsed={collapsed}
-                previewCollapsed={previewCollapsed}
-                hidePreviews={settings.hidePreviews}
-                editing={editing?.pane ? editing : null}
-                replyTo={threadReplyTo}
-                activeId={active?.message.id ?? null}
-                highlightedId={highlightedId}
-                onSelect={(m, anchor) => openActions(m, anchor, true)}
-                onJumpTo={(id) => jumpToMessage(id, true)}
-                onCancelReply={() => setThreadReplyTo(null)}
-                onToggleImages={toggleImages}
-                onTogglePreview={togglePreview}
-                onRemovePreview={removePreview}
-                onEditBody={(body) => setEditing((e) => (e ? { ...e, body } : e))}
-                onCancelEdit={() => setEditing(null)}
-                onSaveEdit={saveEdit}
-                onEditLast={startEditLastInThread}
-                onCollapse={collapseAll}
-                onTyping={sendTyping}
-                onClose={() => {
-                  setThread(null);
-                  setThreadReplyTo(null);
-                }}
-              />
+        )}
+        <div
+          inert={!sidebarOpen}
+          className={cn(
+            "z-40 w-64 shrink-0 transition-transform duration-200",
+            "max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:w-[80vw] max-md:max-w-72",
+            !sidebarOpen && "max-md:-translate-x-full",
+          )}
+        >
+          <Sidebar
+            channels={channels.filter(
+              (c) => c.type !== "dm" || !hiddenDms.includes(c.id) || unread[c.id],
             )}
-            {showPins && pins.length > 0 && (
-              <aside className="flex w-72 shrink-0 flex-col border-l border-line bg-surface max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-30 max-md:w-full max-md:shadow-xl">
-                <div className="flex h-12 shrink-0 items-center gap-1.5 border-b border-line px-2 md:px-3">
-                  <Pin size={16} className="text-faint" />
-                  <span className="truncate text-sm font-medium">pinned</span>
-                  <IconButton
-                    label="close pinned messages"
-                    size="sm"
-                    className="ml-auto"
-                    onClick={() => setShowPins(false)}
-                  >
-                    <X />
-                  </IconButton>
+            unread={unread}
+            selected={selected}
+            mentions={mentions.unread
+              .filter((u) => !mentionMuted(settings, u.channelId, u.kind))
+              .reduce((sum, u) => sum + u.count, 0)}
+            mentionsOpen={view === "mentions"}
+            mutedMentions={settings.mutedMentions}
+            onOpenMentions={openMentions}
+            onToggleMute={toggleMute}
+            users={users}
+            online={online}
+            username={user.username}
+            trusted={user.trusted}
+            voice={voice}
+            voiceRooms={voiceRooms}
+            deafened={settings.deafened}
+            onDeafen={(v) => update({ deafened: v })}
+            openShare={openShare}
+            onOpenShare={showShare}
+            onSelect={open}
+            onSelectUser={selectUser}
+            onCloseDM={(dm) => {
+              setHiddenDms((ids) => (ids.includes(dm.id) ? ids : [...ids, dm.id]));
+              if (selected?.id === dm.id) setSelected(firstChannel(channels));
+            }}
+            onCreateGroup={createGroup}
+            onAddMember={addMember}
+            onLeaveGroup={leaveGroup}
+            onCreateChannel={createChannel}
+            onDeleteChannel={deleteChannel}
+            onOpenSettings={() => {
+              setView("settings");
+              if (!desktop.current) setSidebarOpen(false);
+            }}
+            onLogout={logout}
+          />
+        </div>
+
+        <main className="flex min-w-0 flex-1 flex-col">
+          <header className="flex h-12 shrink-0 items-center gap-1.5 border-b border-line px-2 md:px-3">
+            <IconButton
+              label={sidebarOpen ? "close navigation" : "open navigation"}
+              className="md:hidden"
+              onClick={() => setSidebarOpen((v) => !v)}
+            >
+              <Menu />
+            </IconButton>
+            {view === "settings" ? (
+              <>
+                <SettingsIcon size={16} className="text-faint" />
+                <span className="truncate text-sm font-medium">settings</span>
+              </>
+            ) : view === "mentions" ? (
+              <>
+                <Bell size={16} className="text-faint" />
+                <span className="truncate text-sm font-medium">mentions</span>
+              </>
+            ) : showingShare && share ? (
+              <>
+                <ScreenShare size={16} className="text-faint" />
+                <span className="truncate text-sm font-medium">
+                  {share.self ? "your screen" : `${share.name}'s screen`}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="ml-auto"
+                  onClick={() => setOpenShare(null)}
+                >
+                  close
+                </Button>
+              </>
+            ) : (
+              <>
+                {shown &&
+                  (shown.type === "dm" ? (
+                    <AtSign size={16} className="text-faint" />
+                  ) : shown.type === "group" ? (
+                    <Users size={16} className="text-faint" />
+                  ) : (
+                    <Hash size={16} className="text-faint" />
+                  ))}
+                <span className="truncate text-sm font-medium">{shown?.name}</span>
+                <div className="ml-auto flex items-center gap-1">
+                  {pins.length > 0 && (
+                    <IconButton
+                      label={showPins ? "hide pinned messages" : "show pinned messages"}
+                      variant={showPins ? "secondary" : "ghost"}
+                      size="sm"
+                      onClick={() => {
+                        setShowPins((v) => !v);
+                        setThread(null);
+                      }}
+                    >
+                      <Pin />
+                    </IconButton>
+                  )}
+                  {selected?.type === "dm" && (
+                    <IconButton
+                      label={
+                        inCall
+                          ? "leave call"
+                          : ringing === selected.id
+                            ? "answer call"
+                            : "start video call"
+                      }
+                      variant={inCall ? "danger" : ringing === selected.id ? "primary" : "ghost"}
+                      size="sm"
+                      onClick={() => (inCall ? voice.leave() : startCall(selected))}
+                    >
+                      {inCall ? <PhoneOff /> : <Video />}
+                    </IconButton>
+                  )}
+                  {user.trusted && selected?.type === "text" && !selected.permanent && (
+                    <MenuPrimitive
+                      trigger={
+                        <IconButton label="channel actions" size="sm">
+                          <MoreHorizontal />
+                        </IconButton>
+                      }
+                    >
+                      {(close) => (
+                        <MenuItem danger onClick={() => (close(), deleteChannel(selected))}>
+                          <Trash2 size={14} /> delete channel
+                        </MenuItem>
+                      )}
+                    </MenuPrimitive>
+                  )}
                 </div>
-                <MessageList
-                  messages={pins}
-                  hasMore={false}
-                  loadingOlder={false}
+              </>
+            )}
+            {!connected && <span className="ml-auto pr-1 text-xs text-faint">reconnecting…</span>}
+          </header>
+
+          {view === "settings" ? (
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <SettingsView
+                settings={settings}
+                update={update}
+                voice={voice}
+                theme={theme}
+                trusted={user.trusted}
+              />
+            </div>
+          ) : view === "mentions" ? (
+            <MentionsView
+              mentions={mentions.mentions.filter(
+                (n) => !mentionMuted(settings, n.channel.id, n.kind),
+              )}
+              hasMore={mentions.hasMore}
+              collapsed={collapsed}
+              onToggleImages={toggleImages}
+              onLoadOlder={mentions.loadOlder}
+              onOpen={(c) => open(channels.find((x) => x.id === c.id) ?? c)}
+            />
+          ) : showingShare && share ? (
+            <ScreenShareView track={share.track} />
+          ) : isChat(selected) && shown ? (
+            <div className="relative flex min-h-0 flex-1">
+              <div className="flex min-w-0 flex-1 flex-col">
+                {inCall && <CallView voice={voice} className="flex-[3]" />}
+                <div
+                  className={cn(
+                    "flex min-h-0 flex-1 flex-col",
+                    inCall && "flex-[1] border-t border-line",
+                  )}
+                >
+                  <MessageList
+                    key={selected.id}
+                    messages={messages}
+                    hasMore={hasMore}
+                    loadingOlder={loadingOlder}
+                    username={user.username}
+                    mutedMentions={groupMentions.filter((kind) =>
+                      mentionMuted(settings, selected.id, kind),
+                    )}
+                    collapsed={collapsed}
+                    previewCollapsed={previewCollapsed}
+                    hidePreviews={settings.hidePreviews}
+                    onTogglePreview={togglePreview}
+                    onRemovePreview={removePreview}
+                    editing={editing?.pane ? null : editing}
+                    activeId={active?.message.id ?? null}
+                    highlightedId={highlightedId}
+                    onSelect={(m, anchor) => openActions(m, anchor, false)}
+                    onReact={react}
+                    onJumpTo={(id) => jumpToMessage(id, false)}
+                    onOpenThread={openThread}
+                    onLoadOlder={loadOlder}
+                    onToggleImages={toggleImages}
+                    onEditBody={(body) => setEditing((e) => (e ? { ...e, body } : e))}
+                    onCancelEdit={() => setEditing(null)}
+                    onSaveEdit={saveEdit}
+                  />
+                  <div
+                    className="h-5 shrink-0 truncate px-3 text-xs text-faint md:px-4"
+                    aria-live="polite"
+                  >
+                    {settings.typingIndicator &&
+                      typingLabel(Object.keys(typing[selected.id] ?? {}).sort())}
+                  </div>
+                  {active && !editing && (
+                    <MessageActions
+                      message={active.message}
+                      anchor={active.anchor}
+                      own={active.message.username === user.username}
+                      pinned={pins.some((p) => p.id === active.message.id)}
+                      onReact={(r) => react(active.message, r)}
+                      onReply={() => startReply(active.message, active.pane)}
+                      onThread={
+                        !active.message.threadRootId ? () => openThread(active.message) : undefined
+                      }
+                      onPin={() => togglePin(active.message)}
+                      onEdit={() => startEdit(active.message, active.pane)}
+                      onDelete={() => deleteMessage(active.message)}
+                      onRemovePreview={() => removePreview(active.message)}
+                      onClose={() => setActive(null)}
+                    />
+                  )}
+                  <Composer
+                    channel={shown}
+                    users={users}
+                    replyTo={replyTo}
+                    onCancelReply={() => setReplyTo(null)}
+                    onEditLast={startEditLast}
+                    onTyping={sendTyping}
+                    onCollapse={collapseAll}
+                  />
+                </div>
+              </div>
+              {thread && (
+                <ThreadPane
+                  channel={shown}
+                  root={thread.root}
+                  replies={thread.replies}
+                  users={users}
                   username={user.username}
                   mutedMentions={groupMentions.filter((kind) =>
                     mentionMuted(settings, selected.id, kind),
@@ -1078,37 +1088,87 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
                   previewCollapsed={previewCollapsed}
                   hidePreviews={settings.hidePreviews}
                   editing={editing?.pane ? editing : null}
+                  replyTo={threadReplyTo}
                   activeId={active?.message.id ?? null}
+                  highlightedId={highlightedId}
                   onSelect={(m, anchor) => openActions(m, anchor, true)}
-                  onLoadOlder={() => {}}
+                  onReact={react}
+                  onJumpTo={(id) => jumpToMessage(id, true)}
+                  onCancelReply={() => setThreadReplyTo(null)}
                   onToggleImages={toggleImages}
                   onTogglePreview={togglePreview}
                   onRemovePreview={removePreview}
                   onEditBody={(body) => setEditing((e) => (e ? { ...e, body } : e))}
                   onCancelEdit={() => setEditing(null)}
                   onSaveEdit={saveEdit}
+                  onEditLast={startEditLastInThread}
+                  onCollapse={collapseAll}
+                  onTyping={sendTyping}
+                  onClose={() => {
+                    setThread(null);
+                    setThreadReplyTo(null);
+                  }}
                 />
-              </aside>
-            )}
-          </div>
-        ) : (
-          <Centered>select a channel</Centered>
-        )}
+              )}
+              {showPins && pins.length > 0 && (
+                <aside className="flex w-72 shrink-0 flex-col border-l border-line bg-surface max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-30 max-md:w-full max-md:shadow-xl">
+                  <div className="flex h-12 shrink-0 items-center gap-1.5 border-b border-line px-2 md:px-3">
+                    <Pin size={16} className="text-faint" />
+                    <span className="truncate text-sm font-medium">pinned</span>
+                    <IconButton
+                      label="close pinned messages"
+                      size="sm"
+                      className="ml-auto"
+                      onClick={() => setShowPins(false)}
+                    >
+                      <X />
+                    </IconButton>
+                  </div>
+                  <MessageList
+                    messages={pins}
+                    hasMore={false}
+                    loadingOlder={false}
+                    username={user.username}
+                    mutedMentions={groupMentions.filter((kind) =>
+                      mentionMuted(settings, selected.id, kind),
+                    )}
+                    collapsed={collapsed}
+                    previewCollapsed={previewCollapsed}
+                    hidePreviews={settings.hidePreviews}
+                    editing={editing?.pane ? editing : null}
+                    activeId={active?.message.id ?? null}
+                    onSelect={(m, anchor) => openActions(m, anchor, true)}
+                    onReact={react}
+                    onLoadOlder={() => {}}
+                    onToggleImages={toggleImages}
+                    onTogglePreview={togglePreview}
+                    onRemovePreview={removePreview}
+                    onEditBody={(body) => setEditing((e) => (e ? { ...e, body } : e))}
+                    onCancelEdit={() => setEditing(null)}
+                    onSaveEdit={saveEdit}
+                  />
+                </aside>
+              )}
+            </div>
+          ) : (
+            <Centered>select a channel</Centered>
+          )}
 
-        {voice.channel && (
-          <div className="shrink-0 px-2 pb-2 md:hidden">
-            <VoiceBar
-              voice={voice}
-              self={user.username}
-              deafened={settings.deafened}
-              onDeafen={(v) => update({ deafened: v })}
-              openShare={openShare}
-              onOpenShare={showShare}
-              occupants={voiceRooms[String(voice.channel.id)] ?? []}
-            />
-          </div>
-        )}
-      </main>
-    </div>
+          {voice.channel && (
+            <div className="shrink-0 px-2 pb-2 md:hidden">
+              <VoiceBar
+                voice={voice}
+                self={user.username}
+                deafened={settings.deafened}
+                onDeafen={(v) => update({ deafened: v })}
+                openShare={openShare}
+                onOpenShare={showShare}
+                occupants={voiceRooms[String(voice.channel.id)] ?? []}
+              />
+            </div>
+          )}
+        </main>
+      </div>
+    </EmojiContext.Provider>
   );
 }

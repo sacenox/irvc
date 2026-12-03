@@ -33,6 +33,8 @@ export interface Settings {
   ringSound: boolean;
   screenShareQuality: ScreenShareQuality;
   fontSize: FontSize;
+  showCustomEmojis: boolean;
+  emojiAutocomplete: boolean;
   mutedMentions: Record<GroupMention, number[]>;
 }
 
@@ -53,6 +55,8 @@ export const defaultSettings: Settings = {
   ringSound: true,
   screenShareQuality: "720p",
   fontSize: "normal",
+  showCustomEmojis: true,
+  emojiAutocomplete: true,
   mutedMentions: { everyone: [], here: [] },
 };
 

@@ -1,8 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { Moon, Sun } from "lucide-react";
+import { Moon, Sun, Trash2, Upload } from "lucide-react";
 import { Room } from "livekit-client";
-import { Button, Field, Section, Select, TextInput, Toggle } from "@/ui";
-import type { AudioPresetName, FontSize, ScreenShareQuality, Settings as Prefs } from "../lib/settings";
+import { Button, Field, IconButton, Section, Select, TextInput, Toggle } from "@/ui";
+import { deleteEmoji, uploadEmoji } from "../lib/api";
+import { useEmojis } from "../lib/emoji";
+import type {
+  AudioPresetName,
+  FontSize,
+  ScreenShareQuality,
+  Settings as Prefs,
+} from "../lib/settings";
+import { toast } from "../lib/toast";
 import {
   TOKENS,
   effective,
@@ -20,8 +28,7 @@ const minDb = -60;
 const maxDb = -10;
 
 // dbPct maps a dBFS value onto 0..100 across the slider's range.
-const dbPct = (db: number) =>
-  Math.max(0, Math.min(1, (db - minDb) / (maxDb - minDb))) * 100;
+const dbPct = (db: number) => Math.max(0, Math.min(1, (db - minDb) / (maxDb - minDb))) * 100;
 
 const audioPresets: { value: AudioPresetName; label: string }[] = [
   { value: "telephone", label: "telephone · 12 kbps" },
@@ -57,10 +64,12 @@ export default function SettingsView({
   update,
   voice,
   theme,
+  trusted,
 }: {
   settings: Prefs;
   update: (patch: Partial<Prefs>) => void;
   voice: Voice;
+  trusted: boolean;
   theme: {
     prefs: ThemePrefs;
     setMode: (m: Mode) => void;
@@ -151,7 +160,19 @@ export default function SettingsView({
           disabled={settings.hidePreviews}
           onChange={(v) => update({ collapsePreviews: v })}
         />
+        <Toggle
+          label="render custom emojis"
+          checked={settings.showCustomEmojis}
+          onChange={(v) => update({ showCustomEmojis: v })}
+        />
+        <Toggle
+          label="emoji autocomplete (:)"
+          checked={settings.emojiAutocomplete}
+          onChange={(v) => update({ emojiAutocomplete: v })}
+        />
       </Section>
+
+      <CustomEmojisSection trusted={trusted} />
 
       <Section label="Sounds">
         <Toggle
@@ -315,7 +336,8 @@ function SchemePicker({ current, onPick }: { current?: string; onPick: (s: Schem
   useEffect(() => setText(current ?? ""), [current]);
 
   function load() {
-    if (!schemes.length) import("../lib/schemes.json").then((m) => setSchemes(m.default as Scheme[]));
+    if (!schemes.length)
+      import("../lib/schemes.json").then((m) => setSchemes(m.default as Scheme[]));
   }
 
   function change(v: string) {
@@ -341,5 +363,117 @@ function SchemePicker({ current, onPick }: { current?: string; onPick: (s: Schem
         ))}
       </datalist>
     </>
+  );
+}
+
+function CustomEmojisSection({ trusted }: { trusted: boolean }) {
+  const { enabled, custom, add, remove } = useEmojis();
+  const [name, setName] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  if (!enabled) return null;
+
+  async function submit() {
+    const clean = name
+      .trim()
+      .toLowerCase()
+      .replace(/^:+|:+$/g, "");
+    if (!clean || !file) return;
+    setBusy(true);
+    try {
+      const created = await uploadEmoji(clean, file);
+      add(created);
+      setName("");
+      setFile(null);
+      if (fileRef.current) fileRef.current.value = "";
+      toast(`added :${created.name}:`);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "could not upload emoji");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDelete(emojiName: string) {
+    try {
+      await deleteEmoji(emojiName);
+      remove(emojiName);
+      toast(`removed :${emojiName}:`);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "could not delete emoji");
+    }
+  }
+
+  return (
+    <Section label="Custom emojis">
+      {trusted && (
+        <div className="flex flex-wrap items-center gap-2 px-2 pb-2">
+          <TextInput
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="shortcode (e.g. shipit)"
+            aria-label="emoji shortcode"
+            className="min-w-40 flex-1"
+          />
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/png,image/gif,image/jpeg,image/webp"
+            hidden
+            onChange={(e) => {
+              const f = e.target.files?.[0] ?? null;
+              setFile(f);
+              if (f && !name.trim()) {
+                setName(
+                  f.name
+                    .replace(/\.[^.]+$/, "")
+                    .toLowerCase()
+                    .replace(/[^a-z0-9_-]+/g, "_"),
+                );
+              }
+            }}
+          />
+          <Button size="md" variant="secondary" onClick={() => fileRef.current?.click()}>
+            <Upload /> {file ? file.name : "choose image"}
+          </Button>
+          <Button
+            size="md"
+            variant="primary"
+            disabled={busy || !name.trim() || !file}
+            onClick={submit}
+          >
+            add
+          </Button>
+        </div>
+      )}
+      {custom.length === 0 ? (
+        <p className="px-2 text-xs text-faint">no custom emojis yet</p>
+      ) : (
+        <div className="grid grid-cols-1 gap-1 px-2 sm:grid-cols-2">
+          {custom.map((e) => (
+            <div
+              key={e.name}
+              className="flex items-center gap-2 rounded-md border border-line bg-surface px-2.5 py-1.5 text-xs"
+            >
+              <img src={e.url} alt={`:${e.name}:`} className="size-5 shrink-0 object-contain" />
+              <span className="min-w-0 flex-1 truncate font-medium">:{e.name}:</span>
+              <span className="text-[11px] text-faint">{e.source}</span>
+              {trusted && e.source === "upload" && (
+                <IconButton
+                  label={`delete :${e.name}:`}
+                  size="sm"
+                  className="size-6 text-faint hover:text-danger"
+                  onClick={() => handleDelete(e.name)}
+                >
+                  <Trash2 size={13} />
+                </IconButton>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </Section>
   );
 }
