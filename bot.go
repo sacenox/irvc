@@ -116,11 +116,11 @@ func (s *Server) bearerUser(header string) (User, bool) {
 	}
 	var u User
 	err := s.db.QueryRow(
-		`SELECT u.id, u.username, u.created_at
+		`SELECT u.id, u.username, u.created_at, u.status
 		 FROM bot_tokens t JOIN users u ON u.id = t.user_id
 		 WHERE t.token_hash = ? AND u.pass_hash = ''`,
 		hashBotToken(token),
-	).Scan(&u.ID, &u.Username, &u.CreatedAt)
+	).Scan(&u.ID, &u.Username, &u.CreatedAt, &u.Status)
 	if err != nil {
 		return User{}, false
 	}

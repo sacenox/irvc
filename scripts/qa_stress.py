@@ -1807,6 +1807,85 @@ def run_suite(browser, base_url, world, out_dir, runner):
 
     runner.check("self-hosted Figtree & JetBrains Mono fonts, semantic usage, settings & persistence", check_fonts)
 
+    def check_topics_and_statuses():
+        open_general()
+        browser.eval_json(
+            """
+            const btn = document.querySelector('button[aria-label="set channel topic"]');
+            if (!btn) throw new Error('set channel topic button not found');
+            btn.click();
+            return true;
+            """
+        )
+        browser.wait_for(
+            'return !!document.querySelector(\'input[aria-label="channel topic"]\');',
+            label="channel topic popover open",
+        )
+        browser.eval_json(
+            """
+            const input = document.querySelector('input[aria-label="channel topic"]');
+            const d = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+            d.set.call(input, 'staging release coordination and qa verification');
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.closest('form').querySelector('button[type="submit"]').click();
+            return true;
+            """
+        )
+        browser.wait_for(
+            """
+            const topicBtn = document.querySelector('button[aria-label="edit channel topic"]');
+            return !!topicBtn && topicBtn.textContent.includes('staging release coordination');
+            """,
+            label="channel topic rendered in header",
+        )
+
+        browser.eval_json(
+            """
+            const btn = document.querySelector('button[aria-label="set status"]');
+            if (!btn) throw new Error('set status button not found');
+            btn.click();
+            return true;
+            """
+        )
+        browser.wait_for(
+            'return !!document.querySelector(\'input[aria-label="status message"]\');',
+            label="status popover open",
+        )
+        browser.eval_json(
+            """
+            const input = document.querySelector('input[aria-label="status message"]');
+            const d = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+            d.set.call(input, 'shipping topics and statuses');
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.closest('form').querySelector('button[type="submit"]').click();
+            return true;
+            """
+        )
+        browser.wait_for(
+            """
+            const selfBtn = document.querySelector('button[aria-label="set status"]');
+            const rosterText = document.querySelector('aside')?.innerText || '';
+            return !!selfBtn && selfBtn.textContent.includes('shipping topics and statuses') && rosterText.includes('shipping topics and statuses');
+            """,
+            label="user status rendered in sidebar footer and People roster",
+        )
+        ov_desktop = assert_no_horizontal_overflow(browser, "desktop topic and status")
+        shot("19-desktop-topic-status.png")
+
+        browser.run("open", base_url)
+        browser.wait_for(
+            """
+            const topicBtn = document.querySelector('button[aria-label="edit channel topic"]');
+            const selfBtn = document.querySelector('button[aria-label="set status"]');
+            return !!topicBtn && topicBtn.textContent.includes('staging release coordination') && !!selfBtn && selfBtn.textContent.includes('shipping topics and statuses');
+            """,
+            timeout=10.0,
+            label="topic and status persisted across reload",
+        )
+        return f"topic+status live + persisted across reload (ov={ov_desktop})"
+
+    runner.check("channel topics and user status messages: set, render, persist", check_topics_and_statuses)
+
     def check_narrow_desktop():
         set_viewport(900, 700)
         open_tall_thread()

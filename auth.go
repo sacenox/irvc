@@ -7,10 +7,12 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"encoding/base64"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/argon2"
@@ -113,10 +115,10 @@ func (s *Server) currentUser(c *gin.Context) (User, bool) {
 	}
 	var u User
 	err = s.db.QueryRow(
-		`SELECT u.id, u.username, u.created_at FROM sessions s JOIN users u ON u.id = s.user_id
+		`SELECT u.id, u.username, u.created_at, u.status FROM sessions s JOIN users u ON u.id = s.user_id
 		 WHERE s.id = ? AND s.expires_at > ?`,
 		token, time.Now().Unix(),
-	).Scan(&u.ID, &u.Username, &u.CreatedAt)
+	).Scan(&u.ID, &u.Username, &u.CreatedAt, &u.Status)
 	if err != nil {
 		return User{}, false
 	}
@@ -183,13 +185,45 @@ func (s *Server) handleMe(c *gin.Context) {
 	c.JSON(http.StatusOK, c.MustGet("user").(User))
 }
 
+const maxStatusRunes = 120
+
+func normalizeSingleLine(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
+type statusRequest struct {
+	Status string `json:"status"`
+}
+
+func (s *Server) handleSetStatus(c *gin.Context) {
+	var req statusRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		return
+	}
+	status := normalizeSingleLine(req.Status)
+	if utf8.RuneCountInString(status) > maxStatusRunes {
+		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("status too long (max %d chars)", maxStatusRunes)})
+		return
+	}
+	user := c.MustGet("user").(User)
+	if _, err := s.db.Exec(`UPDATE users SET status = ? WHERE id = ?`, status, user.ID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+		return
+	}
+	user.Status = status
+	s.hub.broadcastPresence()
+	c.JSON(http.StatusOK, user)
+}
+
 type userSummary struct {
 	ID       int64  `json:"id"`
 	Username string `json:"username"`
+	Status   string `json:"status,omitempty"`
 }
 
 func (s *Server) handleUsers(c *gin.Context) {
-	rows, err := s.db.Query(`SELECT id, username FROM users ORDER BY username`)
+	rows, err := s.db.Query(`SELECT id, username, status FROM users ORDER BY username`)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
@@ -198,7 +232,7 @@ func (s *Server) handleUsers(c *gin.Context) {
 	users := []userSummary{}
 	for rows.Next() {
 		var u userSummary
-		if err := rows.Scan(&u.ID, &u.Username); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.Status); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 			return
 		}

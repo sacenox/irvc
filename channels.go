@@ -107,7 +107,7 @@ func validChannelName(name string) bool {
 func (s *Server) handleChannels(c *gin.Context) {
 	user := c.MustGet("user").(User)
 	rows, err := s.db.Query(
-		`SELECT c.id, c.type, c.name, c.position, c.permanent,
+		`SELECT c.id, c.type, c.name, c.topic, c.position, c.permanent,
 		        (SELECT COUNT(*) FROM messages m
 		         WHERE m.channel_id = c.id AND m.thread_root_id IS NULL AND m.user_id != ?
 		           AND m.id > COALESCE((SELECT r.last_read_message_id FROM read_state r
@@ -123,7 +123,7 @@ func (s *Server) handleChannels(c *gin.Context) {
 	all := []Channel{}
 	for rows.Next() {
 		var ch Channel
-		if err := rows.Scan(&ch.ID, &ch.Type, &ch.Name, &ch.Position, &ch.Permanent, &ch.Unread); err != nil {
+		if err := rows.Scan(&ch.ID, &ch.Type, &ch.Name, &ch.Topic, &ch.Position, &ch.Permanent, &ch.Unread); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 			return
 		}
@@ -214,6 +214,63 @@ func (s *Server) handleCreateChannel(c *gin.Context) {
 	id, _ := res.LastInsertId()
 	ch := Channel{ID: id, Type: req.Type, Name: name, Position: pos}
 	s.hub.broadcast(event{Type: "channel", Channel: &ch})
+	c.JSON(http.StatusOK, ch)
+}
+
+const maxTopicRunes = 256
+
+type topicRequest struct {
+	Topic string `json:"topic"`
+}
+
+func (s *Server) handleSetTopic(c *gin.Context) {
+	channelID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad channel"})
+		return
+	}
+	var req topicRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		return
+	}
+	topic := normalizeSingleLine(req.Topic)
+	if utf8.RuneCountInString(topic) > maxTopicRunes {
+		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("topic too long (max %d chars)", maxTopicRunes)})
+		return
+	}
+	user := c.MustGet("user").(User)
+	chType, users, err := channelUsers(s.db, channelID)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "channel not found"})
+		return
+	}
+	if chType != "text" && chType != "group" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "cannot set topic on this channel"})
+		return
+	}
+	if !slices.Contains(users, user.ID) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "not a member"})
+		return
+	}
+	if _, err := s.db.Exec(`UPDATE channels SET topic = ? WHERE id = ?`, topic, channelID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+		return
+	}
+	var ch Channel
+	err = s.db.QueryRow(
+		`SELECT id, type, name, topic, position, permanent FROM channels WHERE id = ?`, channelID,
+	).Scan(&ch.ID, &ch.Type, &ch.Name, &ch.Topic, &ch.Position, &ch.Permanent)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+		return
+	}
+	if ch.Type == "group" {
+		s.notifyGroup(channelID)
+		ch = chatFor(ch, users, user.ID, s.usernames())
+	} else {
+		s.hub.broadcast(event{Type: "channel", Channel: &ch})
+	}
 	c.JSON(http.StatusOK, ch)
 }
 

@@ -3,17 +3,20 @@ export interface User {
   username: string;
   createdAt: number;
   trusted: boolean;
+  status?: string;
 }
 
 export interface UserSummary {
   id: number;
   username: string;
+  status?: string;
 }
 
 export interface Channel {
   id: number;
   type: "text" | "voice" | "dm" | "group";
   name: string;
+  topic?: string;
   members?: number[];
   position: number;
   permanent: boolean;

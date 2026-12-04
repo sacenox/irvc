@@ -139,10 +139,12 @@ func runServer(cfg *Config, db *sql.DB) {
 
 	authed := api.Group("", s.requireAuth)
 	authed.GET("/me", s.handleMe)
+	authed.PATCH("/me/status", s.handleSetStatus)
 	authed.GET("/users", s.handleUsers)
 	authed.POST("/logout", s.handleLogout)
 	authed.GET("/channels", s.handleChannels)
 	authed.POST("/channels", s.requireTrusted, s.handleCreateChannel)
+	authed.PATCH("/channels/:id/topic", s.handleSetTopic)
 	authed.DELETE("/channels/:id", s.requireTrusted, s.handleDeleteChannel)
 	authed.POST("/dms/:userId", s.handleOpenDM)
 	authed.POST("/groups", s.handleCreateGroup)

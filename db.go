@@ -14,12 +14,14 @@ type User struct {
 	PassHash  string `json:"-"`
 	CreatedAt int64  `json:"createdAt"`
 	Trusted   bool   `json:"trusted"`
+	Status    string `json:"status,omitempty"`
 }
 
 type Channel struct {
 	ID        int64   `json:"id"`
 	Type      string  `json:"type"`
 	Name      string  `json:"name"`
+	Topic     string  `json:"topic,omitempty"`
 	Position  int     `json:"position"`
 	Permanent bool    `json:"permanent"`
 	Unread    int     `json:"unread"`
@@ -62,7 +64,8 @@ CREATE TABLE IF NOT EXISTS users (
 	id         INTEGER PRIMARY KEY AUTOINCREMENT,
 	username   TEXT NOT NULL UNIQUE,
 	pass_hash  TEXT NOT NULL,
-	created_at INTEGER NOT NULL
+	created_at INTEGER NOT NULL,
+	status     TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS invites (
 	token      TEXT PRIMARY KEY,
@@ -86,6 +89,7 @@ CREATE TABLE IF NOT EXISTS channels (
 	id         INTEGER PRIMARY KEY AUTOINCREMENT,
 	type       TEXT NOT NULL,
 	name       TEXT NOT NULL,
+	topic      TEXT NOT NULL DEFAULT '',
 	position   INTEGER NOT NULL,
 	created_at INTEGER NOT NULL,
 	permanent  INTEGER NOT NULL DEFAULT 0
@@ -152,6 +156,8 @@ func migrate(db *sql.DB) {
 	db.Exec(`ALTER TABLE messages ADD COLUMN thread_root_id INTEGER`)
 	db.Exec(`CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_root_id, id)`)
 	db.Exec(`ALTER TABLE channels ADD COLUMN permanent INTEGER NOT NULL DEFAULT 0`)
+	db.Exec(`ALTER TABLE channels ADD COLUMN topic TEXT NOT NULL DEFAULT ''`)
+	db.Exec(`ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT ''`)
 	db.Exec(`UPDATE channels SET permanent = 1 WHERE name = 'general' AND type IN ('text', 'voice')`)
 	for oldKey, newKey := range map[string]string{
 		"+1":    "👍",

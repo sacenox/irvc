@@ -14,9 +14,11 @@ func (s *Server) notifyGroup(channelID int64) {
 	if err != nil {
 		return
 	}
+	var topic string
+	_ = s.db.QueryRow(`SELECT topic FROM channels WHERE id = ?`, channelID).Scan(&topic)
 	names := s.usernames()
 	for _, id := range users {
-		ch := chatFor(Channel{ID: channelID, Type: "group"}, users, id, names)
+		ch := chatFor(Channel{ID: channelID, Type: "group", Topic: topic}, users, id, names)
 		s.hub.sendTo(event{Type: "channel", Channel: &ch}, id)
 	}
 }
