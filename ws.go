@@ -29,16 +29,12 @@ type event struct {
 	EmojiName string                     `json:"emojiName,omitempty"`
 }
 
-// VoiceOccupant is one user in a voice channel, as broadcast with presence.
-// A user with several connections counts as muted or deafened only when every
-// one of them is, so a second unmuted tab is never hidden.
 type VoiceOccupant struct {
 	Name     string `json:"name"`
 	Muted    bool   `json:"muted"`
 	Deafened bool   `json:"deafened"`
 }
 
-// wsIn is a message sent from a client over the socket.
 type wsIn struct {
 	Type      string `json:"type"`
 	ChannelID int64  `json:"channelId"`
@@ -51,7 +47,7 @@ type client struct {
 	userID   int64
 	username string
 	voiceID  int64
-	typedAt  time.Time // last accepted typing event; only touched by readPump
+	typedAt  time.Time
 	muted    bool
 	deafened bool
 	conn     *websocket.Conn
@@ -93,7 +89,6 @@ func (h *hub) unregister(c *client) {
 	h.broadcastPresence()
 }
 
-// clearVoiceLocked drops a client's voice occupancy. Caller holds h.mu.
 func (h *hub) clearVoiceLocked(c *client) {
 	if c.voiceID == 0 {
 		return
@@ -107,10 +102,6 @@ func (h *hub) clearVoiceLocked(c *client) {
 	c.voiceID = 0
 }
 
-// setVoice moves a client into a voice channel (0 for none) with its current
-// mute and deafen state, and rebroadcasts. Occupancy is keyed by connection,
-// not user, so one tab leaving a channel does not evict another tab that is
-// still in it.
 func (h *hub) setVoice(c *client, channelID int64, muted, deafened bool) {
 	h.mu.Lock()
 	h.clearVoiceLocked(c)
@@ -127,8 +118,6 @@ func (h *hub) setVoice(c *client, channelID int64, muted, deafened bool) {
 	h.broadcastPresence()
 }
 
-// typingEvery is the shortest gap between typing events relayed for one
-// connection, so a client cannot flood a channel with them.
 const typingEvery = 2 * time.Second
 
 func (h *hub) typing(c *client, channelID int64) {
@@ -261,8 +250,6 @@ func (h *hub) broadcastPresence() {
 	})
 }
 
-// checkOrigin allows same-host origins. It lives on the (shared) upgrader, so
-// it must not be reassigned per request: concurrent upgrades would race.
 func checkOrigin(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
 	if origin == "" {
@@ -329,9 +316,6 @@ func (c *client) readPump() {
 		case "typing":
 			c.hub.typing(c, in.ChannelID)
 		case "ping":
-			// Application-level heartbeat: the browser answers protocol pings
-			// itself, so a client cannot see them. This lets it detect a
-			// half-open socket (sleep, dead network) instead of trusting it.
 			select {
 			case c.send <- []byte(`{"type":"pong"}`):
 			default:

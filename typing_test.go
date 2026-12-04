@@ -22,8 +22,6 @@ func drain(cs ...*client) {
 	}
 }
 
-// Typing is relayed to everyone for a text channel, only to the two
-// participants for a DM, and never faster than typingEvery per connection.
 func TestTypingRelay(t *testing.T) {
 	db := OpenDB(filepath.Join(t.TempDir(), "t.db"))
 	h := newHub(db)
@@ -48,7 +46,7 @@ func TestTypingRelay(t *testing.T) {
 		t.Fatalf("unexpected event %s", ev)
 	}
 
-	h.typing(a, text) // within typingEvery
+	h.typing(a, text)
 	if got(b) {
 		t.Fatal("typing events should be rate limited per connection")
 	}

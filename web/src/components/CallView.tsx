@@ -2,8 +2,6 @@ import { useEffect, useRef } from "react";
 import { cn } from "cn";
 import type { Camera, Voice } from "../lib/voice";
 
-// Tile shows one camera publication. Our own preview is muted (it would feed
-// back) and mirrored so it reads like a mirror, matching every video app.
 function Tile({ cam, className }: { cam: Camera; className?: string }) {
   const ref = useRef<HTMLVideoElement>(null);
 
@@ -17,7 +15,12 @@ function Tile({ cam, className }: { cam: Camera; className?: string }) {
   }, [cam.track]);
 
   return (
-    <div className={cn("relative min-h-0 overflow-hidden rounded-md border border-line bg-black", className)}>
+    <div
+      className={cn(
+        "relative min-h-0 overflow-hidden rounded-md border border-line bg-black",
+        className,
+      )}
+    >
       <video
         ref={ref}
         autoPlay
@@ -32,8 +35,6 @@ function Tile({ cam, className }: { cam: Camera; className?: string }) {
   );
 }
 
-// CallView fills the call pane of a DM: peers fill the pane, our own camera
-// sits as a small picture-in-picture in the corner so we can see what we send.
 export default function CallView({ voice, className }: { voice: Voice; className?: string }) {
   const { cameras } = voice;
   const self = cameras.find((c) => c.self) ?? null;

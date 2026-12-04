@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-// randToken backs --gen-secret, so it must never repeat and must carry
-// the full 32 bytes of entropy.
 func TestRandTokenUnique(t *testing.T) {
 	seen := map[string]bool{}
 	for i := 0; i < 1000; i++ {

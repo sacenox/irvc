@@ -5,8 +5,6 @@ const timeOpts: Intl.DateTimeFormatOptions = {
   minute: "2-digit",
 };
 
-// One shared minute ticker for every rendered timestamp, so relative labels
-// ("Yesterday at ...") roll over as time passes without a timer per message.
 let now = Date.now();
 const subs = new Set<() => void>();
 let timer: ReturnType<typeof setInterval> | undefined;
@@ -31,9 +29,6 @@ function subscribe(fn: () => void) {
 
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 
-// formatTime renders a unix-seconds timestamp relative to nowMs, in the
-// viewer's local timezone: "09:30", "Yesterday at 09:30", "Oct 12, 09:30",
-// or "Jan 3 2026, 09:30" for a previous year.
 export function formatTime(ts: number, nowMs: number) {
   const d = new Date(ts * 1000);
   const time = d.toLocaleTimeString([], timeOpts);
@@ -60,13 +55,11 @@ export function Time({ ts, className }: { ts: number; className?: string }) {
   );
 }
 
-// dayKey identifies the viewer's local calendar day of a unix-seconds timestamp.
 export const dayKey = (ts: number) => {
   const d = new Date(ts * 1000);
   return d.getFullYear() * 10000 + d.getMonth() * 100 + d.getDate();
 };
 
-// formatDay renders "Oct 12, 2026".
 export const formatDay = (ts: number) =>
   new Date(ts * 1000).toLocaleDateString([], {
     month: "short",

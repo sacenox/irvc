@@ -12,9 +12,6 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// Raster images and browser-playable video. SVG and HTML can carry script, so
-// they are not accepted. c.File serves these with Range support, so video
-// seeks and streams without extra work.
 var mediaExt = map[string]string{
 	"image/png":  ".png",
 	"image/jpeg": ".jpg",
@@ -24,7 +21,6 @@ var mediaExt = map[string]string{
 	"video/webm": ".webm",
 }
 
-// The extension allows digits so mp4 serves; the stem is the token from upload.
 var mediaName = regexp.MustCompile(`^[A-Za-z0-9_-]+\.[a-z0-9]+$`)
 
 func (s *Server) handleUpload(c *gin.Context) {

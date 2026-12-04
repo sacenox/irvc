@@ -2,8 +2,8 @@
 
 Local dev instance. Two containers, host networking, no TLS:
 
-- `irvc` — built from `Containerfile` (Go server + built frontend), `:8080`.
-- `livekit-server` — `:7880`, media `7881/tcp`, `7882/udp`.
+- `irvc`: built from `Containerfile` (Go server + built frontend), `:8080`.
+- `livekit-server`: `:7880`, media `7881/tcp`, `7882/udp`.
 
 Host networking is used so LiveKit can advertise reachable ICE ports.
 
@@ -34,7 +34,7 @@ Then open its `/join?token=...` URL.
 ## Frontend dev (HMR)
 
 The container serves the built frontend. For hot reload, run Vite on the host
-instead; `vite.config.ts` already proxies `/api` (and the websocket) to `:8080`:
+instead. `vite.config.ts` already proxies `/api` and the websocket to `:8080`:
 
     cd web && npm install && npm run dev   # http://localhost:5173
 

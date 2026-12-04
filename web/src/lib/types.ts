@@ -95,7 +95,6 @@ export interface Gif {
   preview: string;
 }
 
-// One user sitting in a voice channel, as broadcast with presence.
 export interface VoiceOccupant {
   name: string;
   muted: boolean;
