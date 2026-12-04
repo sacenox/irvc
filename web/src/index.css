@@ -3,7 +3,17 @@
 @import "tailwindcss";
 
 @theme inline {
-  --font-sans: ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  --font-sans: var(--ui-font, "Figtree Variable", "Figtree", ui-sans-serif, system-ui, sans-serif);
+  --font-mono: var(
+    --mono-font,
+    "JetBrains Mono Variable",
+    "JetBrains Mono",
+    ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace
+  );
 
   --color-bg: var(--bg);
   --color-surface: var(--surface);
@@ -227,7 +237,7 @@
   }
 
   .badge {
-    @apply inline-flex min-w-5 shrink-0 items-center justify-center rounded-full bg-accent px-1.5 text-[0.7rem] leading-5 font-semibold text-accent-fg;
+    @apply inline-flex min-w-5 shrink-0 items-center justify-center rounded-full bg-accent px-1.5 font-mono text-[0.7rem] leading-5 font-semibold tabular-nums text-accent-fg;
   }
   .chip {
     @apply inline-flex h-6 items-center gap-1 rounded-md border border-line px-1.5 text-xs leading-none tabular-nums text-muted transition-colors hover:border-accent/60;
@@ -236,7 +246,7 @@
     @apply border-accent/60 bg-accent/15 text-fg;
   }
   .section-label {
-    @apply px-2 text-[0.7rem] font-medium tracking-[0.14em] text-faint uppercase;
+    @apply px-2 text-[0.7rem] font-semibold tracking-[0.08em] text-faint uppercase;
   }
 
   .md {
@@ -247,6 +257,26 @@
   }
   .md > :last-child {
     margin-bottom: 0;
+  }
+  .md h1,
+  .md h2,
+  .md h3,
+  .md h4 {
+    @apply font-semibold text-fg;
+    margin: 0.65rem 0 0.35rem;
+    line-height: 1.35;
+  }
+  .md h1 {
+    font-size: 1.25em;
+  }
+  .md h2 {
+    font-size: 1.125em;
+  }
+  .md h3 {
+    font-size: 1.025em;
+  }
+  .md h4 {
+    font-size: 0.95em;
   }
   .md p {
     margin: 0 0 0.5rem;
@@ -284,13 +314,13 @@
     color: var(--muted);
   }
   .md code {
-    @apply rounded border border-line bg-surface px-1 py-px text-[0.85em];
+    @apply rounded border border-line bg-surface px-1 py-px font-mono text-[0.85em];
   }
   .md pre {
-    @apply my-2 overflow-x-auto rounded-md border border-line bg-surface p-3;
+    @apply my-2 overflow-x-auto rounded-md border border-line bg-surface p-3 font-mono text-[0.85em] leading-5;
   }
   .md pre code {
-    @apply border-0 bg-transparent p-0;
+    @apply border-0 bg-transparent p-0 font-mono text-[1em];
   }
   .md hr {
     @apply my-3 border-line;
@@ -299,7 +329,7 @@
     @apply my-2 max-w-full overflow-x-auto;
   }
   .md table {
-    @apply border-collapse text-[0.9em];
+    @apply border-collapse text-[0.9em] tabular-nums;
   }
   .md th,
   .md td {

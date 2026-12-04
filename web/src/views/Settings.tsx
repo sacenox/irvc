@@ -19,11 +19,15 @@ import {
 import { Button, Field, IconButton, Section, Select, Slider, TextInput, Toggle } from "@/ui";
 import { deleteEmoji, uploadEmoji } from "../lib/api";
 import { useEmojis } from "../lib/emoji";
-import type {
-  AudioPresetName,
-  FontSize,
-  ScreenShareQuality,
-  Settings as Prefs,
+import {
+  monoFontOptions,
+  uiFontOptions,
+  type AudioPresetName,
+  type FontSize,
+  type MonoFont,
+  type ScreenShareQuality,
+  type Settings as Prefs,
+  type UiFont,
 } from "../lib/settings";
 import { toast, toastInfo } from "../lib/toast";
 import {
@@ -100,6 +104,20 @@ export default function SettingsView({
   return (
     <div className="mx-auto w-full max-w-2xl space-y-6 p-4 md:p-6">
       <Section label="Appearance">
+        <Field label="UI font">
+          <Select
+            value={settings.font}
+            onChange={(v) => update({ font: v as UiFont })}
+            options={uiFontOptions}
+          />
+        </Field>
+        <Field label="code font">
+          <Select
+            value={settings.monoFont}
+            onChange={(v) => update({ monoFont: v as MonoFont })}
+            options={monoFontOptions}
+          />
+        </Field>
         <Field label="text size">
           <Select
             value={settings.fontSize}
@@ -217,7 +235,10 @@ export default function SettingsView({
             onChange={(v) => update({ gateThreshold: v })}
           />
         </div>
-        <p className="px-2 text-xs text-faint">transmits above {settings.gateThreshold} dB</p>
+        <p className="px-2 text-xs text-faint">
+          transmits above{" "}
+          <span className="font-mono tabular-nums">{settings.gateThreshold} dB</span>
+        </p>
       </Section>
 
       <Section label="Devices">
@@ -447,7 +468,7 @@ function CustomEmojisSection({ trusted }: { trusted: boolean }) {
             onValueChange={setName}
             placeholder="shortcode (e.g. shipit)"
             aria-label="emoji shortcode"
-            className="min-w-40 flex-1"
+            className="min-w-40 flex-1 font-mono"
           />
           <input
             ref={fileRef}
@@ -490,7 +511,7 @@ function CustomEmojisSection({ trusted }: { trusted: boolean }) {
               className="flex items-center gap-2 rounded-md border border-line bg-surface px-2.5 py-1.5 text-xs"
             >
               <img src={e.url} alt={`:${e.name}:`} className="size-5 shrink-0 object-contain" />
-              <span className="min-w-0 flex-1 truncate font-medium">:{e.name}:</span>
+              <span className="min-w-0 flex-1 truncate font-mono font-medium">:{e.name}:</span>
               <span className="text-[11px] text-faint">{e.source}</span>
               {trusted && e.source === "upload" && (
                 <IconButton

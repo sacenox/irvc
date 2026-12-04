@@ -5,13 +5,27 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
     <script>
-      // Applied before first paint: the text size preference. The theme is
-      // applied by applyTheme() from main.tsx, also before the first paint.
       (function () {
         try {
           var s = JSON.parse(localStorage.getItem("irvc.settings")) || {};
-          document.documentElement.style.fontSize =
-            { default: "", normal: "16px", large: "18px" }[s.fontSize] || "16px";
+          var root = document.documentElement.style;
+          var sizes = { default: "", normal: "16px", large: "18px" };
+          root.fontSize = s.fontSize in sizes ? sizes[s.fontSize] : "16px";
+          var ui = {
+            figtree: '"Figtree Variable", "Figtree", ui-sans-serif, system-ui, sans-serif',
+            system:
+              'ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+            "jetbrains-mono":
+              '"JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+            "system-mono":
+              'ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace',
+          };
+          var mono = {
+            "jetbrains-mono": ui["jetbrains-mono"],
+            "system-mono": ui["system-mono"],
+          };
+          if (ui[s.font]) root.setProperty("--ui-font", ui[s.font]);
+          if (mono[s.monoFont]) root.setProperty("--mono-font", mono[s.monoFont]);
         } catch (e) {}
       })();
     </script>

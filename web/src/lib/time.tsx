@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { cn } from "cn";
 
 const timeOpts: Intl.DateTimeFormatOptions = {
   hour: "2-digit",
@@ -46,7 +47,7 @@ export function Time({ ts, className }: { ts: number; className?: string }) {
   const nowMs = useSyncExternalStore(subscribe, () => now);
   return (
     <time
-      className={className}
+      className={cn("font-mono tabular-nums", className)}
       dateTime={new Date(ts * 1000).toISOString()}
       title={new Date(ts * 1000).toLocaleString()}
     >
