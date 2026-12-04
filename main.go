@@ -1,7 +1,9 @@
 package main
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"flag"
 	"fmt"
 	"log"
@@ -9,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -184,18 +187,59 @@ func runServer(cfg *Config, db *sql.DB) {
 	}
 }
 
+type frontendBuild struct {
+	mu      sync.Mutex
+	path    string
+	modTime time.Time
+	size    int64
+	hash    string
+}
+
+func newFrontendBuild(indexPath string) *frontendBuild {
+	return &frontendBuild{path: indexPath}
+}
+
+func (b *frontendBuild) ID() string {
+	info, err := os.Stat(b.path)
+	if err != nil {
+		return ""
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.hash != "" && info.ModTime().Equal(b.modTime) && info.Size() == b.size {
+		return b.hash
+	}
+	data, err := os.ReadFile(b.path)
+	if err != nil {
+		return b.hash
+	}
+	sum := sha256.Sum256(data)
+	b.modTime = info.ModTime()
+	b.size = info.Size()
+	b.hash = hex.EncodeToString(sum[:6])
+	return b.hash
+}
+
 func serveFrontend(r *gin.Engine) {
 	index := filepath.Join("web", "dist", "index.html")
 	if _, err := os.Stat(index); err != nil {
 		return
 	}
-	r.Static("/assets", filepath.Join("web", "dist", "assets"))
-	r.StaticFile("/", index)
+	assetsDir := filepath.Join("web", "dist", "assets")
+	r.GET("/assets/*filepath", func(c *gin.Context) {
+		c.Header("Cache-Control", "public, max-age=31536000, immutable")
+		http.StripPrefix("/assets/", http.FileServer(http.Dir(assetsDir))).ServeHTTP(c.Writer, c.Request)
+	})
+	serveIndex := func(c *gin.Context) {
+		c.Header("Cache-Control", "no-cache")
+		c.File(index)
+	}
+	r.GET("/", serveIndex)
 	r.NoRoute(func(c *gin.Context) {
 		if strings.HasPrefix(c.Request.URL.Path, "/api") {
 			c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
 			return
 		}
-		c.File(index)
+		serveIndex(c)
 	})
 }

@@ -44,6 +44,7 @@ export default function Composer({
   onEditLast,
   onCollapse,
   onTyping,
+  onBusyChange,
 }: {
   channel: Channel;
   users: UserSummary[];
@@ -54,6 +55,7 @@ export default function Composer({
   onEditLast: () => void;
   onCollapse: () => void;
   onTyping: () => void;
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const { custom: customEmojis, showCustom, autocomplete: emojiAutocomplete } = useEmojis();
   const [body, setBody] = useState("");
@@ -77,6 +79,12 @@ export default function Composer({
   useEffect(() => {
     if (replyTo) textarea.current?.focus();
   }, [replyTo]);
+
+  useEffect(() => {
+    onBusyChange?.(body.trim().length > 0 || uploadState !== null);
+  }, [body, uploadState, onBusyChange]);
+
+  useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
 
   const emojiByKey = useMemo(() => {
     const map = new Map<string, EmojiItem>();
