@@ -433,7 +433,9 @@ export default function Composer({
               uploading {uploadState.filename}
               {uploadState.total > 1 ? ` (${uploadState.index}/${uploadState.total})` : ""}
             </span>
-            <span className="shrink-0 tabular-nums text-faint">{uploadState.percent}%</span>
+            <span className="shrink-0 font-mono tabular-nums text-faint">
+              {uploadState.percent}%
+            </span>
           </div>
           <div
             role="progressbar"
@@ -618,7 +620,7 @@ export default function Composer({
                             {emoji.char}
                           </span>
                         )}
-                        <span className="truncate">:{emoji.name}:</span>
+                        <span className="truncate font-mono text-xs">:{emoji.name}:</span>
                       </>
                     ) : (
                       <span className="truncate">{item.label}</span>

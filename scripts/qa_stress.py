@@ -1398,10 +1398,10 @@ def run_suite(browser, base_url, world, out_dir, runner):
             label="general view",
         )
 
-    def select_palette_preset(label_text):
+    def select_field_option(field_label, option_label):
         browser.eval_json(
-            """
-            const labels = [...document.querySelectorAll('label')].filter(el => el.textContent?.trim() === 'palette');
+            f"""
+            const labels = [...document.querySelectorAll('label')].filter(el => el.textContent?.trim() === {json.dumps(field_label)});
             const row = labels[0]?.parentElement;
             const trigger = row?.querySelector('button[aria-haspopup="listbox"]');
             trigger.click();
@@ -1411,18 +1411,21 @@ def run_suite(browser, base_url, world, out_dir, runner):
         browser.wait_for(
             f"""
             const opts = [...document.querySelectorAll('[data-open] [role="option"]')];
-            return opts.some(o => o.textContent.trim() === {json.dumps(label_text)});
+            return opts.some(o => o.textContent.trim() === {json.dumps(option_label)});
             """,
-            label=f"palette option {label_text}",
+            label=f"{field_label} option {option_label}",
         )
         browser.eval_json(
             f"""
             const opts = [...document.querySelectorAll('[data-open] [role="option"]')];
-            opts.find(o => o.textContent.trim() === {json.dumps(label_text)}).click();
+            opts.find(o => o.textContent.trim() === {json.dumps(option_label)}).click();
             return true;
             """
         )
         time.sleep(0.15)
+
+    def select_palette_preset(label_text):
+        select_field_option("palette", label_text)
 
     def pick_scheme(name):
         browser.eval_json(
@@ -1624,6 +1627,153 @@ def run_suite(browser, base_url, world, out_dir, runner):
         return f"Catppuccin Latte ({latte_ov}), Dracula ({dracula_ov}), built-in light + dark"
 
     runner.check("palette matrix: Catppuccin Latte, Dracula, built-in light & dark", check_palettes)
+
+    def check_fonts():
+        browser.eval_json(
+            f"""
+            const dense = document.querySelector('main [data-msg-id="{world["dense_id"]}"]');
+            dense.scrollIntoView({{ block: 'center' }});
+            return true;
+            """
+        )
+        time.sleep(0.2)
+        browser.wait_for(
+            """
+            const loaded = [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family);
+            return loaded.some(f => /Figtree/i.test(f)) && loaded.some(f => /JetBrains Mono/i.test(f));
+            """,
+            timeout=10.0,
+            label="Figtree and JetBrains Mono fonts loaded",
+        )
+        default_fonts = browser.eval_json(
+            f"""
+            const dense = document.querySelector('main [data-msg-id="{world["dense_id"]}"]');
+            const prose = dense.querySelector('.md p');
+            const heading = dense.querySelector('.md h3');
+            const code = dense.querySelector('.md code');
+            const pre = dense.querySelector('.md pre');
+            const preCode = dense.querySelector('.md pre code');
+            const ts = dense.querySelector('time');
+            const header = document.querySelector('main header');
+            const loaded = [...new Set([...document.fonts].filter(f => f.status === 'loaded').map(f => f.family))];
+            const fontReqs = performance.getEntriesByType('resource')
+              .map(r => r.name)
+              .filter(u => /\\.woff2(?:\\?|$)/i.test(u));
+            const externalFonts = fontReqs.filter(u => !u.startsWith(window.location.origin));
+            return {{
+              body: getComputedStyle(document.body).fontFamily,
+              header: getComputedStyle(header).fontFamily,
+              prose: getComputedStyle(prose).fontFamily,
+              headingWeight: getComputedStyle(heading).fontWeight,
+              code: getComputedStyle(code).fontFamily,
+              pre: getComputedStyle(pre).fontFamily,
+              preCode: getComputedStyle(preCode).fontFamily,
+              time: getComputedStyle(ts).fontFamily,
+              timeNumeric: getComputedStyle(ts).fontVariantNumeric,
+              loaded,
+              fontReqCount: fontReqs.length,
+              externalFonts,
+            }};
+            """
+        )
+        assert "Figtree" in default_fonts["body"], f"body font not Figtree: {default_fonts}"
+        assert "Figtree" in default_fonts["header"], f"header font not Figtree: {default_fonts}"
+        assert "Figtree" in default_fonts["prose"], f"message prose font not Figtree: {default_fonts}"
+        assert int(default_fonts["headingWeight"]) >= 600, f"markdown heading not bold/semibold: {default_fonts}"
+        assert "JetBrains Mono" in default_fonts["code"], f".md code not JetBrains Mono: {default_fonts}"
+        assert "JetBrains Mono" in default_fonts["pre"], f".md pre not JetBrains Mono: {default_fonts}"
+        assert "JetBrains Mono" in default_fonts["preCode"], f".md pre code not JetBrains Mono: {default_fonts}"
+        assert "JetBrains Mono" in default_fonts["time"], f"<Time> not JetBrains Mono: {default_fonts}"
+        assert "tabular-nums" in default_fonts["timeNumeric"], f"<Time> missing tabular-nums: {default_fonts}"
+        assert default_fonts["fontReqCount"] >= 2, f"expected self-hosted woff2 font requests: {default_fonts}"
+        assert not default_fonts["externalFonts"], f"external font requests forbidden: {default_fonts}"
+        shot("16-desktop-fonts-dark.png")
+
+        open_settings()
+        browser.eval_json(
+            '[...document.querySelectorAll(\'[aria-label="color mode"] button, [aria-label="color mode"] [role="radio"]\')].find(x => x.textContent.includes("light")).click(); return true;'
+        )
+        time.sleep(0.15)
+        shot("17-desktop-settings-fonts.png")
+
+        open_general()
+        browser.eval_json(
+            f"""
+            const dense = document.querySelector('main [data-msg-id="{world["dense_id"]}"]');
+            dense.scrollIntoView({{ block: 'center' }});
+            return true;
+            """
+        )
+        time.sleep(0.15)
+        shot("18-desktop-fonts-light.png")
+
+        open_settings()
+        select_field_option("UI font", "JetBrains Mono")
+        select_field_option("code font", "System mono")
+        open_general()
+        switched = browser.eval_json(
+            f"""
+            const dense = document.querySelector('main [data-msg-id="{world["dense_id"]}"]');
+            return {{
+              prose: getComputedStyle(dense.querySelector('.md p')).fontFamily,
+              code: getComputedStyle(dense.querySelector('.md code')).fontFamily,
+              uiVar: document.documentElement.style.getPropertyValue('--ui-font'),
+              monoVar: document.documentElement.style.getPropertyValue('--mono-font'),
+              saved: JSON.parse(localStorage.getItem('irvc.settings') || '{{}}'),
+            }};
+            """
+        )
+        assert "JetBrains Mono" in switched["prose"], f"live UI font switch failed: {switched}"
+        assert "JetBrains Mono" not in switched["code"], f"live code font switch failed: {switched}"
+        assert switched["saved"].get("font") == "jetbrains-mono", f"UI font not saved: {switched}"
+        assert switched["saved"].get("monoFont") == "system-mono", f"code font not saved: {switched}"
+
+        browser.run("open", base_url)
+        browser.wait_for(
+            f'return !!document.querySelector(\'main [data-msg-id="{world["dense_id"]}"] .md p\');',
+            timeout=10.0,
+            label="general reloaded with persisted font",
+        )
+        reloaded = browser.eval_json(
+            f"""
+            const dense = document.querySelector('main [data-msg-id="{world["dense_id"]}"]');
+            return {{
+              prose: getComputedStyle(dense.querySelector('.md p')).fontFamily,
+              code: getComputedStyle(dense.querySelector('.md code')).fontFamily,
+              uiVar: document.documentElement.style.getPropertyValue('--ui-font'),
+              monoVar: document.documentElement.style.getPropertyValue('--mono-font'),
+            }};
+            """
+        )
+        assert "JetBrains Mono" in reloaded["prose"], f"persisted UI font lost after reload: {reloaded}"
+        assert "JetBrains Mono" in reloaded["uiVar"], f"pre-paint --ui-font missing after reload: {reloaded}"
+        assert "JetBrains Mono" not in reloaded["code"], f"persisted code font lost after reload: {reloaded}"
+        assert "JetBrains Mono" not in reloaded["monoVar"], f"pre-paint --mono-font wrong after reload: {reloaded}"
+
+        open_settings()
+        select_field_option("UI font", "Figtree")
+        select_field_option("code font", "JetBrains Mono")
+        browser.eval_json(
+            '[...document.querySelectorAll(\'[aria-label="color mode"] button, [aria-label="color mode"] [role="radio"]\')].find(x => x.textContent.includes("dark")).click(); return true;'
+        )
+        time.sleep(0.15)
+        open_general()
+        restored = browser.eval_json(
+            f"""
+            const dense = document.querySelector('main [data-msg-id="{world["dense_id"]}"]');
+            return {{
+              prose: getComputedStyle(dense.querySelector('.md p')).fontFamily,
+              code: getComputedStyle(dense.querySelector('.md code')).fontFamily,
+              time: getComputedStyle(dense.querySelector('time')).fontFamily,
+            }};
+            """
+        )
+        assert "Figtree" in restored["prose"], f"UI font restore to Figtree failed: {restored}"
+        assert "JetBrains Mono" in restored["code"], f"code font restore failed: {restored}"
+        assert "JetBrains Mono" in restored["time"], f"time font restore failed: {restored}"
+        return f"loaded={default_fonts['loaded']}, localWoff2={default_fonts['fontReqCount']}, switch+reload+restore verified"
+
+    runner.check("self-hosted Figtree & JetBrains Mono fonts, semantic usage, settings & persistence", check_fonts)
 
     def check_narrow_desktop():
         set_viewport(900, 700)

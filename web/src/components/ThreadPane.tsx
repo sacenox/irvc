@@ -73,7 +73,7 @@ export default function ThreadPane({
       <div className="flex h-12 shrink-0 items-center gap-1.5 border-b border-line px-2 md:px-3">
         <MessageSquare size={16} className="text-faint" />
         <span className="truncate text-sm font-medium">thread</span>
-        <span className="text-xs text-faint">
+        <span className="text-xs tabular-nums text-faint">
           {replies.length} {replies.length === 1 ? "reply" : "replies"}
         </span>
         <IconButton label="close thread" size="sm" className="ml-auto" onClick={onClose}>
@@ -90,7 +90,7 @@ export default function ThreadPane({
       >
         <div className="flex items-baseline gap-2">
           <span
-            className="text-sm font-medium text-accent"
+            className="text-sm font-semibold text-accent"
             style={{ color: userColor(root.username, "var(--accent)") }}
           >
             {root.username}

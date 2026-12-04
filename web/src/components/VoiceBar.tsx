@@ -228,7 +228,7 @@ function PeerMenu({
       >
         <div className="flex items-center justify-between text-xs text-faint">
           <span>volume</span>
-          <span className="tabular-nums">{Math.round(volume * 100)}%</span>
+          <span className="font-mono tabular-nums">{Math.round(volume * 100)}%</span>
         </div>
         <Slider
           min={0}

@@ -183,7 +183,7 @@ export default function ImageLightbox({ src, alt }: { src: string; alt?: string 
               aria-label="reset zoom"
               disabled={scale === minScale && offset.x === 0 && offset.y === 0}
               onClick={resetZoom}
-              className="h-7 min-w-12 px-2 text-xs tabular-nums"
+              className="h-7 min-w-12 px-2 font-mono text-xs tabular-nums"
             >
               {Math.round(scale * 100)}%
             </Button>

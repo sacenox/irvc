@@ -369,7 +369,7 @@ function Row({
               </button>
             )}
             <span
-              className="text-sm font-medium text-accent"
+              className="text-sm font-semibold text-accent"
               style={{ color: userColor(m.username, "var(--accent)") }}
             >
               {m.username}
@@ -448,7 +448,7 @@ function Row({
                       <span className="text-[13px] leading-none">{key}</span>
                     )}
                   </span>
-                  <span>{who.length}</span>
+                  <span className="font-mono text-[0.7rem] tabular-nums">{who.length}</span>
                 </button>
               );
             })}
@@ -462,7 +462,7 @@ function Row({
               className="inline-flex max-w-full items-center gap-1.5 rounded px-1.5 py-0.5 -ml-1.5 text-xs transition-colors hover:bg-raised"
             >
               <MessageSquare size={13} className="shrink-0 text-accent" />
-              <span className="shrink-0 font-medium text-accent">
+              <span className="shrink-0 font-medium tabular-nums text-accent">
                 {m.threadCount} {m.threadCount === 1 ? "reply" : "replies"}
               </span>
               {m.threadUsers && m.threadUsers.length > 0 && (
