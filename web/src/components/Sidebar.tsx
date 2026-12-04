@@ -54,6 +54,8 @@ interface Props {
   users: UserSummary[];
   online: Set<string>;
   username: string;
+  status: string;
+  onSetStatus: (status: string) => Promise<void>;
   trusted: boolean;
   voice: Voice;
   voiceRooms: Record<string, VoiceOccupant[]>;
@@ -85,6 +87,8 @@ export default function Sidebar({
   users,
   online,
   username,
+  status,
+  onSetStatus,
   trusted,
   voice,
   voiceRooms,
@@ -250,9 +254,8 @@ export default function Sidebar({
             className="mb-2"
           />
         )}
-        <div className="flex items-center gap-2 rounded-md px-2 py-1.5">
-          <Dot on />
-          <span className="min-w-0 flex-1 truncate text-sm">{username}</span>
+        <div className="flex items-center gap-1.5 rounded-md px-1 py-1">
+          <StatusEditor username={username} status={status} onSave={onSetStatus} />
           <InviteButton />
           <IconButton label="settings" size="sm" onClick={onOpenSettings}>
             <SettingsIcon />
@@ -440,14 +443,21 @@ function UserList({
           <button
             type="button"
             onClick={() => onSelectUser(u)}
-            className={cn("row w-full", !online.has(u.username) && "text-faint")}
+            className={cn("row w-full", u.status && "items-start py-1.5", !online.has(u.username) && "text-faint")}
           >
-            <Dot on={online.has(u.username)} />
-            <span
-              className="flex-1 truncate"
-              style={online.has(u.username) ? { color: userColor(u.username) } : undefined}
-            >
-              {u.username}
+            <Dot on={online.has(u.username)} className={u.status ? "mt-1.5" : undefined} />
+            <span className="min-w-0 flex-1">
+              <span
+                className="block truncate"
+                style={online.has(u.username) ? { color: userColor(u.username) } : undefined}
+              >
+                {u.username}
+              </span>
+              {u.status && (
+                <span className="block truncate text-xs text-faint" title={u.status}>
+                  {u.status}
+                </span>
+              )}
             </span>
           </button>
         </li>
@@ -622,6 +632,103 @@ function MuteItems({
       mute @{kind}
     </MenuCheckboxItem>
   ));
+}
+
+function StatusEditor({
+  username,
+  status,
+  onSave,
+}: {
+  username: string;
+  status: string;
+  onSave: (next: string) => Promise<void>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState(status);
+  const [saving, setSaving] = useState(false);
+
+  async function submit(next: string) {
+    setSaving(true);
+    try {
+      await onSave(next);
+      setOpen(false);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (next) setDraft(status);
+      }}
+    >
+      <PopoverTrigger
+        render={
+          <button
+            type="button"
+            aria-label="set status"
+            title={status ? `${username}: ${status}` : "set status"}
+            className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-raised"
+          >
+            <Dot on />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm text-fg">{username}</span>
+              <span className={cn("block truncate text-xs", status ? "text-muted" : "text-faint")}>
+                {status || "set status"}
+              </span>
+            </span>
+          </button>
+        }
+      />
+      <PopoverContent
+        side="top"
+        align="start"
+        sideOffset={6}
+        aria-label="status message"
+        className="w-64 p-2.5"
+      >
+        <form
+          className="space-y-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit(draft);
+          }}
+        >
+          <div className="flex items-center justify-between text-xs text-faint">
+            <span>status</span>
+            <span className="font-mono tabular-nums">{draft.trim().length}/120</span>
+          </div>
+          <TextInput
+            autoFocus
+            maxLength={120}
+            value={draft}
+            placeholder="what are you up to?"
+            aria-label="status message"
+            onValueChange={setDraft}
+          />
+          <div className="flex items-center justify-end gap-1.5">
+            {status && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={saving}
+                onClick={() => void submit("")}
+              >
+                clear
+              </Button>
+            )}
+            <Button type="submit" variant="primary" size="sm" disabled={saving}>
+              save
+            </Button>
+          </div>
+        </form>
+      </PopoverContent>
+    </Popover>
+  );
 }
 
 function InviteButton() {

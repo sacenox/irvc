@@ -9,8 +9,14 @@
         try {
           var s = JSON.parse(localStorage.getItem("irvc.settings")) || {};
           var root = document.documentElement.style;
-          var sizes = { default: "", normal: "16px", large: "18px" };
-          root.fontSize = s.fontSize in sizes ? sizes[s.fontSize] : "16px";
+          var legacySizes = { default: 16, normal: 17, large: 19 };
+          var sz =
+            typeof s.fontSize === "number" && isFinite(s.fontSize)
+              ? Math.min(22, Math.max(13, Math.round(s.fontSize)))
+              : Object.prototype.hasOwnProperty.call(legacySizes, s.fontSize)
+                ? legacySizes[s.fontSize]
+                : 17;
+          root.fontSize = sz + "px";
           var ui = {
             figtree: '"Figtree Variable", "Figtree", ui-sans-serif, system-ui, sans-serif',
             system:

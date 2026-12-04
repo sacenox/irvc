@@ -190,7 +190,7 @@ func (h *hub) sendTo(ev event, userIDs ...int64) {
 }
 
 func (h *hub) roster() []userSummary {
-	rows, err := h.db.Query(`SELECT id, username FROM users ORDER BY username`)
+	rows, err := h.db.Query(`SELECT id, username, status FROM users ORDER BY username`)
 	if err != nil {
 		return nil
 	}
@@ -198,7 +198,7 @@ func (h *hub) roster() []userSummary {
 	users := []userSummary{}
 	for rows.Next() {
 		var u userSummary
-		if err := rows.Scan(&u.ID, &u.Username); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.Status); err != nil {
 			return users
 		}
 		users = append(users, u)

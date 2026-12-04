@@ -6,6 +6,7 @@ import {
   Menu,
   Users,
   MoreHorizontal,
+  Pencil,
   PhoneOff,
   Pin,
   ScreenShare,
@@ -24,10 +25,21 @@ import {
   createConfirm,
 } from "@ui-sdk/react/alert-dialog";
 import { cn } from "cn";
-import { Button, Centered, IconButton, Menu as MenuPrimitive, MenuItem } from "@/ui";
+import {
+  Button,
+  Centered,
+  IconButton,
+  Menu as MenuPrimitive,
+  MenuItem,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  TextInput,
+} from "@/ui";
 import { api, fetchEmojis } from "../lib/api";
 import { firstChannel, isChat } from "../lib/channels";
 import { EmojiContext } from "../lib/emoji";
+import { setFaviconBadge } from "../lib/favicon";
 import { groupMentions, mentionMuted, useMentions } from "../lib/mentions";
 import { usePresence } from "../lib/presence";
 import { useSettings } from "../lib/settings";
@@ -132,6 +144,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
   const [hiddenDms, setHiddenDms] = useState<number[]>(loadHiddenDms);
   const [selected, setSelected] = useState<Channel | null>(null);
   const [users, setUsers] = useState<UserSummary[]>([]);
+  const [selfStatus, setSelfStatus] = useState(user.status ?? "");
   const [online, setOnline] = useState<Set<string>>(new Set());
   const [feed, setFeed] = useState<{
     channelId: number | null;
@@ -291,7 +304,11 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
     (ev) => {
       if (ev.type === "presence") {
         setOnline(new Set(ev.users ?? []));
-        if (ev.roster) setUsers(ev.roster);
+        if (ev.roster) {
+          setUsers(ev.roster);
+          const me = ev.roster.find((u) => u.id === user.id);
+          if (me) setSelfStatus(me.status ?? "");
+        }
         setVoiceRooms(ev.voice ?? {});
       } else if (ev.type === "channel" && ev.channel) {
         setChannels((cs) => upsert(cs, ev.channel!));
@@ -511,10 +528,17 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
 
   const share = voice.shares.find((s) => s.id === openShare) ?? null;
   const totalUnread = Object.values(unread).reduce((a, b) => a + b, 0);
+  const unreadMentions = mentions.unread
+    .filter((u) => !mentionMuted(settings, u.channelId, u.kind))
+    .reduce((sum, u) => sum + u.count, 0);
+  const hasUnread = totalUnread > 0 || unreadMentions > 0;
 
   useEffect(() => {
     document.title = totalUnread > 0 ? `(${totalUnread}) irvc` : "irvc";
-  }, [totalUnread]);
+    setFaviconBadge(hasUnread);
+  }, [totalUnread, hasUnread]);
+
+  useEffect(() => () => setFaviconBadge(false), []);
 
   useEffect(() => {
     localStorage.setItem(hiddenDmsKey, JSON.stringify(hiddenDms));
@@ -737,6 +761,35 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
     } catch {}
   }
 
+  async function saveStatus(status: string) {
+    try {
+      const updated = await api<User>("/me/status", {
+        method: "PATCH",
+        body: JSON.stringify({ status }),
+      });
+      setSelfStatus(updated.status ?? "");
+      setUsers((prev) =>
+        prev.map((u) => (u.id === user.id ? { ...u, status: updated.status } : u)),
+      );
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "could not update status");
+      throw e;
+    }
+  }
+
+  async function saveTopic(channelId: number, topic: string) {
+    try {
+      const updated = await api<Channel>(`/channels/${channelId}/topic`, {
+        method: "PATCH",
+        body: JSON.stringify({ topic }),
+      });
+      setChannels((cs) => upsert(cs, updated));
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "could not update topic");
+      throw e;
+    }
+  }
+
   async function deleteChannel(c: Channel) {
     if (c.type === "text" && !(await confirmDelete(c))) return;
     await api(`/channels/${c.id}`, { method: "DELETE" }).catch(() => {});
@@ -882,6 +935,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
   }
 
   const shown = channels.find((c) => c.id === selected?.id) ?? selected;
+  const dmPeer = shown?.type === "dm" ? users.find((u) => u.username === shown.name) : undefined;
   const showingShare = view === "channel" && share !== null;
   const inCall = selected?.type === "dm" && voice.channel?.id === selected.id;
 
@@ -908,9 +962,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
             )}
             unread={unread}
             selected={selected}
-            mentions={mentions.unread
-              .filter((u) => !mentionMuted(settings, u.channelId, u.kind))
-              .reduce((sum, u) => sum + u.count, 0)}
+            mentions={unreadMentions}
             mentionsOpen={view === "mentions"}
             mutedMentions={settings.mutedMentions}
             onOpenMentions={openMentions}
@@ -918,6 +970,8 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
             users={users}
             online={online}
             username={user.username}
+            status={selfStatus}
+            onSetStatus={saveStatus}
             trusted={user.trusted}
             voice={voice}
             voiceRooms={voiceRooms}
@@ -982,14 +1036,31 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
               <>
                 {shown &&
                   (shown.type === "dm" ? (
-                    <AtSign size={16} className="text-faint" />
+                    <AtSign size={16} className="shrink-0 text-faint" />
                   ) : shown.type === "group" ? (
-                    <Users size={16} className="text-faint" />
+                    <Users size={16} className="shrink-0 text-faint" />
                   ) : (
-                    <Hash size={16} className="text-faint" />
+                    <Hash size={16} className="shrink-0 text-faint" />
                   ))}
-                <span className="truncate text-sm font-medium">{shown?.name}</span>
-                <div className="ml-auto flex items-center gap-1">
+                <span className="max-w-[50%] shrink-0 truncate text-sm font-medium">{shown?.name}</span>
+                {shown && (shown.type === "text" || shown.type === "group") && shown.topic && (
+                  <>
+                    <span className="h-3.5 w-px shrink-0 bg-line" aria-hidden="true" />
+                    <TopicEditor channel={shown} onSave={(t) => saveTopic(shown.id, t)} inline />
+                  </>
+                )}
+                {dmPeer?.status && (
+                  <>
+                    <span className="h-3.5 w-px shrink-0 bg-line" aria-hidden="true" />
+                    <span className="min-w-0 truncate text-xs text-muted" title={dmPeer.status}>
+                      {dmPeer.status}
+                    </span>
+                  </>
+                )}
+                <div className="ml-auto flex shrink-0 items-center gap-1">
+                  {shown && (shown.type === "text" || shown.type === "group") && !shown.topic && (
+                    <TopicEditor channel={shown} onSave={(t) => saveTopic(shown.id, t)} />
+                  )}
                   {pins.length > 0 && (
                     <IconButton
                       label={showPins ? "hide pinned messages" : "show pinned messages"}
@@ -1260,5 +1331,106 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
         </AlertDialogContent>
       </AlertDialog>
     </EmojiContext.Provider>
+  );
+}
+
+function TopicEditor({
+  channel,
+  onSave,
+  inline,
+}: {
+  channel: Channel;
+  onSave: (topic: string) => Promise<void>;
+  inline?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState(channel.topic ?? "");
+  const [saving, setSaving] = useState(false);
+
+  async function submit(next: string) {
+    setSaving(true);
+    try {
+      await onSave(next);
+      setOpen(false);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (next) setDraft(channel.topic ?? "");
+      }}
+    >
+      <PopoverTrigger
+        render={
+          inline ? (
+            <button
+              type="button"
+              aria-label="edit channel topic"
+              title={channel.topic}
+              className="min-w-0 truncate rounded px-1.5 py-0.5 text-left text-xs text-muted transition-colors hover:bg-raised hover:text-fg"
+            >
+              {channel.topic}
+            </button>
+          ) : (
+            <IconButton label="set channel topic" size="sm">
+              <Pencil size={14} aria-hidden="true" />
+            </IconButton>
+          )
+        }
+      />
+      <PopoverContent
+        align={inline ? "start" : "end"}
+        sideOffset={6}
+        aria-label="channel topic"
+        className="w-80 max-w-[calc(100vw-2rem)] p-3"
+      >
+        <form
+          className="space-y-2.5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit(draft);
+          }}
+        >
+          <div className="flex items-center justify-between text-xs text-faint">
+            <span>channel topic</span>
+            <span className="font-mono tabular-nums">{draft.trim().length}/256</span>
+          </div>
+          {channel.topic && (
+            <p className="rounded bg-surface px-2 py-1.5 text-xs break-words text-fg">
+              {channel.topic}
+            </p>
+          )}
+          <TextInput
+            autoFocus
+            maxLength={256}
+            value={draft}
+            placeholder="what is this channel for?"
+            aria-label="channel topic"
+            onValueChange={setDraft}
+          />
+          <div className="flex items-center justify-end gap-1.5">
+            {channel.topic && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={saving}
+                onClick={() => void submit("")}
+              >
+                clear
+              </Button>
+            )}
+            <Button type="submit" variant="primary" size="sm" disabled={saving}>
+              save
+            </Button>
+          </div>
+        </form>
+      </PopoverContent>
+    </Popover>
   );
 }
