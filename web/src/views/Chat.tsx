@@ -9,6 +9,7 @@ import {
   Pencil,
   PhoneOff,
   Pin,
+  RotateCw,
   ScreenShare,
   Settings as SettingsIcon,
   Trash2,
@@ -45,6 +46,7 @@ import { usePresence } from "../lib/presence";
 import { useSettings } from "../lib/settings";
 import { useTheme } from "../lib/theme";
 import { toast } from "../lib/toast";
+import { canAutoReload, triggerReload } from "../lib/update";
 import { beep, useVoice, type VoiceState } from "../lib/voice";
 import type {
   Channel,
@@ -184,6 +186,10 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
   const { settings, update } = useSettings();
   const [typing, setTyping] = useState<Record<number, Record<string, number>>>({});
   const lastTypingSent = useRef({ channel: 0, at: 0 });
+  const initialBuild = useRef<string | null>(null);
+  const [pendingBuild, setPendingBuild] = useState<string | null>(null);
+  const [mainBusy, setMainBusy] = useState(false);
+  const [threadBusy, setThreadBusy] = useState(false);
   const [customEmojisEnabled, setCustomEmojisEnabled] = useState(true);
   const [customEmojis, setCustomEmojis] = useState<CustomEmoji[]>([]);
   const [confirmDelete] = useState(() => createConfirm<Channel>());
@@ -302,6 +308,14 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
 
   const { connected, send } = usePresence(
     (ev) => {
+      if (ev.build) {
+        if (initialBuild.current === null) {
+          initialBuild.current = ev.build;
+        } else if (ev.build !== initialBuild.current) {
+          setPendingBuild(ev.build);
+        }
+      }
+      if (ev.type === "pong") return;
       if (ev.type === "presence") {
         setOnline(new Set(ev.users ?? []));
         if (ev.roster) {
@@ -539,6 +553,23 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
   }, [totalUnread, hasUnread]);
 
   useEffect(() => () => setFaviconBadge(false), []);
+
+  const updateBusy = voice.channel !== null || editing !== null || mainBusy || threadBusy;
+
+  useEffect(() => {
+    if (!pendingBuild || !canAutoReload(pendingBuild)) return;
+    if (!updateBusy) {
+      const id = window.setTimeout(() => triggerReload(pendingBuild), 800);
+      return () => window.clearTimeout(id);
+    }
+    const onHidden = () => {
+      if (document.visibilityState === "hidden" && voice.channel === null) {
+        triggerReload(pendingBuild);
+      }
+    };
+    document.addEventListener("visibilitychange", onHidden);
+    return () => document.removeEventListener("visibilitychange", onHidden);
+  }, [pendingBuild, updateBusy, voice.channel]);
 
   useEffect(() => {
     localStorage.setItem(hiddenDmsKey, JSON.stringify(hiddenDms));
@@ -1111,7 +1142,29 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
                 </div>
               </>
             )}
-            {!connected && <span className="ml-auto pr-1 text-xs text-faint">reconnecting…</span>}
+            {pendingBuild && (
+              <Button
+                variant="secondary"
+                size="sm"
+                className={cn(
+                  "shrink-0 border-accent text-accent",
+                  (view === "settings" || view === "mentions") && "ml-auto",
+                )}
+                onClick={() => triggerReload(pendingBuild)}
+              >
+                <RotateCw size={13} aria-hidden="true" /> update ready
+              </Button>
+            )}
+            {!connected && (
+              <span
+                className={cn(
+                  "shrink-0 pr-1 text-xs text-faint",
+                  (view === "settings" || view === "mentions") && !pendingBuild && "ml-auto",
+                )}
+              >
+                reconnecting…
+              </span>
+            )}
           </header>
 
           {view === "settings" ? (
@@ -1207,6 +1260,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
                     onEditLast={startEditLast}
                     onTyping={sendTyping}
                     onCollapse={collapseAll}
+                    onBusyChange={setMainBusy}
                   />
                 </div>
               </div>
@@ -1240,6 +1294,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
                   onEditLast={startEditLastInThread}
                   onCollapse={collapseAll}
                   onTyping={sendTyping}
+                  onBusyChange={setThreadBusy}
                   onClose={() => {
                     setThread(null);
                     setThreadReplyTo(null);

@@ -35,6 +35,7 @@ export default function ThreadPane({
   onEditLast,
   onCollapse,
   onTyping,
+  onBusyChange,
   onClose,
 }: {
   channel: Channel;
@@ -63,6 +64,7 @@ export default function ThreadPane({
   onEditLast: () => void;
   onCollapse: () => void;
   onTyping: () => void;
+  onBusyChange?: (busy: boolean) => void;
   onClose: () => void;
 }) {
   return (
@@ -148,6 +150,7 @@ export default function ThreadPane({
         onEditLast={onEditLast}
         onCollapse={onCollapse}
         onTyping={onTyping}
+        onBusyChange={onBusyChange}
       />
     </aside>
   );

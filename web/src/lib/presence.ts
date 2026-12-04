@@ -39,19 +39,33 @@ export function usePresence(
     const schedule = () => {
       window.clearTimeout(reconnecting);
       const wait = Math.min(1000 * 2 ** retry++, MAX_BACKOFF) * (0.5 + Math.random());
-      reconnecting = window.setTimeout(open, wait);
+      reconnecting = window.setTimeout(() => {
+        reconnecting = 0;
+        open();
+      }, wait);
     };
 
-    const drop = () => {
+    const drop = (immediate = false) => {
       clearPong();
       const ws = socket.current;
-      if (!ws) return;
-      socket.current = null;
-      ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null;
+      if (ws) {
+        socket.current = null;
+        ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null;
+        try {
+          ws.close();
+        } catch {}
+      }
       hadDrop = true;
       setConnected(false);
-      ws.close();
-      if (!closed) schedule();
+      if (closed) return;
+      if (immediate) {
+        window.clearTimeout(reconnecting);
+        reconnecting = 0;
+        retry = 0;
+        open();
+      } else {
+        schedule();
+      }
     };
 
     const probe = (ws: WebSocket) => {
@@ -62,15 +76,26 @@ export function usePresence(
         drop();
         return;
       }
-      pongTimer = window.setTimeout(drop, PONG_WAIT);
+      pongTimer = window.setTimeout(() => drop(), PONG_WAIT);
     };
 
     const open = () => {
       if (closed) return;
-      const ws = new WebSocket(url);
+      window.clearTimeout(reconnecting);
+      reconnecting = 0;
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(url);
+      } catch {
+        hadDrop = true;
+        setConnected(false);
+        schedule();
+        return;
+      }
       socket.current = ws;
       connecting = Date.now();
       ws.onopen = () => {
+        if (socket.current !== ws) return;
         clearPong();
         retry = 0;
         setConnected(true);
@@ -79,9 +104,23 @@ export function usePresence(
         opened.current(reconnected);
       };
       ws.onmessage = (e) => {
-        const ev = JSON.parse(e.data as string) as WSEvent;
-        if (ev.type === "pong") clearPong();
-        else event.current(ev);
+        if (socket.current !== ws) return;
+        let ev: WSEvent;
+        try {
+          ev = JSON.parse(e.data as string) as WSEvent;
+        } catch {
+          return;
+        }
+        if (ev.type === "pong") {
+          clearPong();
+          if (ev.build) event.current(ev);
+        } else {
+          event.current(ev);
+        }
+      };
+      ws.onerror = () => {
+        if (socket.current !== ws) return;
+        drop();
       };
       ws.onclose = () => {
         if (socket.current !== ws) return;
@@ -94,9 +133,15 @@ export function usePresence(
     };
 
     const beat = window.setInterval(() => {
+      if (closed) return;
       const ws = socket.current;
-      if (!ws) return;
-      if (ws.readyState === WebSocket.CONNECTING) {
+      if (!ws) {
+        if (!reconnecting) open();
+        return;
+      }
+      if (ws.readyState === WebSocket.CLOSING || ws.readyState === WebSocket.CLOSED) {
+        drop(true);
+      } else if (ws.readyState === WebSocket.CONNECTING) {
         if (Date.now() - connecting > CONNECTING) drop();
       } else if (ws.readyState === WebSocket.OPEN) {
         probe(ws);
@@ -106,22 +151,27 @@ export function usePresence(
     const wake = () => {
       if (closed) return;
       window.clearTimeout(reconnecting);
+      reconnecting = 0;
       retry = 0;
       const ws = socket.current;
       if (!ws) return open();
       if (ws.readyState === WebSocket.OPEN) return probe(ws);
       if (ws.readyState === WebSocket.CONNECTING && Date.now() - connecting < CONNECTING) return;
-      drop();
+      drop(true);
     };
 
     const onVisibility = () => {
       if (document.visibilityState === "hidden") hidden = Date.now();
-      else if (!socket.current || Date.now() - hidden > WAKE_HIDDEN) wake();
+      else if (!socket.current || socket.current.readyState !== WebSocket.OPEN || Date.now() - hidden > WAKE_HIDDEN) wake();
     };
+
+    const onPageShow = () => wake();
 
     open();
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("online", wake);
+    window.addEventListener("focus", wake);
+    window.addEventListener("pageshow", onPageShow);
     return () => {
       closed = true;
       window.clearTimeout(reconnecting);
@@ -129,6 +179,8 @@ export function usePresence(
       window.clearInterval(beat);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("online", wake);
+      window.removeEventListener("focus", wake);
+      window.removeEventListener("pageshow", onPageShow);
       socket.current?.close();
       socket.current = null;
     };

@@ -1387,6 +1387,12 @@ def run_suite(browser, base_url, world, out_dir, runner):
         )
 
     def open_general():
+        browser.wait_for(
+            """
+            return !![...document.querySelectorAll('nav button, aside button')].find(b => b.textContent.trim() === 'general');
+            """,
+            label="general sidebar button",
+        )
         browser.eval_json(
             """
             const btn = [...document.querySelectorAll('nav button, aside button')].find(b => b.textContent.trim() === 'general');
@@ -2166,6 +2172,108 @@ def run_suite(browser, base_url, world, out_dir, runner):
 
     runner.check("viewport 390x844 mobile wide table and tall thread", check_mobile)
 
+    def check_smart_auto_reload():
+        set_viewport(1280, 800)
+        with urllib.request.urlopen(f"{base_url}/", timeout=10) as resp:
+            root_cc = resp.headers.get("Cache-Control", "")
+            root_html = resp.read().decode("utf-8")
+        assert root_cc == "no-cache", f"expected Cache-Control: no-cache on /, got {root_cc!r}"
+        asset_match = re.search(r'["\'](/assets/[^"\']+)["\']', root_html)
+        assert asset_match, "could not find hashed /assets/ reference in index.html"
+        asset_path = asset_match.group(1)
+        with urllib.request.urlopen(f"{base_url}{asset_path}", timeout=10) as resp:
+            asset_cc = resp.headers.get("Cache-Control", "")
+        assert "immutable" in asset_cc and "31536000" in asset_cc, (
+            f"expected immutable 1y Cache-Control on {asset_path}, got {asset_cc!r}"
+        )
+
+        browser.wait_for(
+            "return !!document.querySelector('main textarea');",
+            label="main composer visible for smart reload check",
+        )
+        browser.eval_json(
+            """
+            window.__qa_build_marker = 'v1';
+            const ta = document.querySelector('main textarea');
+            const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+            setter.call(ta, 'unsent draft stays intact');
+            ta.dispatchEvent(new Event('input', { bubbles: true }));
+            return ta.value;
+            """
+        )
+
+        index_path = world["index_path"]
+        updated_html = index_path.read_text(encoding="utf-8").replace(
+            "</head>", '<meta name="qa-build" content="v2" /></head>', 1
+        )
+        index_path.write_text(updated_html, encoding="utf-8")
+        st = index_path.stat()
+        os.utime(index_path, (st.st_atime, st.st_mtime + 2))
+        world["bob"].request("PATCH", "/api/me/status", {"status": "deploy v2"})
+
+        browser.wait_for(
+            """
+            const btn = [...document.querySelectorAll('main header button')]
+              .find(b => b.textContent && b.textContent.toLowerCase().includes('update ready'));
+            return !!btn;
+            """,
+            label="update ready button while composer busy",
+        )
+        shot("14-update-ready-banner.png")
+        time.sleep(1.2)
+        busy_state = browser.eval_json(
+            """
+            const ta = document.querySelector('main textarea');
+            const btn = [...document.querySelectorAll('main header button')]
+              .find(b => b.textContent && b.textContent.toLowerCase().includes('update ready'));
+            return {
+              marker: window.__qa_build_marker || null,
+              draft: ta ? ta.value : null,
+              hasBtn: !!btn,
+            };
+            """
+        )
+        assert busy_state["marker"] == "v1", f"reloaded while user had unsent draft: {busy_state}"
+        assert busy_state["draft"] == "unsent draft stays intact", f"draft lost while busy: {busy_state}"
+        assert busy_state["hasBtn"], f"update ready button disappeared while busy: {busy_state}"
+
+        browser.eval_json(
+            """
+            const ta = document.querySelector('main textarea');
+            const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+            setter.call(ta, '');
+            ta.dispatchEvent(new Event('input', { bubbles: true }));
+            return true;
+            """
+        )
+        browser.wait_for(
+            """
+            const hasMeta = !!document.querySelector('meta[name="qa-build"][content="v2"]');
+            const ready = !!document.querySelector('main textarea');
+            return hasMeta && ready && window.__qa_build_marker === undefined;
+            """,
+            timeout=15.0,
+            label="auto reload once composer cleared",
+        )
+        after = browser.eval_json(
+            """
+            const btn = [...document.querySelectorAll('main header button')]
+              .find(b => b.textContent && b.textContent.toLowerCase().includes('update ready'));
+            return {
+              guard: sessionStorage.getItem('irvc.reloadedBuild'),
+              hasBtn: !!btn,
+              hasMeta: !!document.querySelector('meta[name="qa-build"][content="v2"]'),
+            };
+            """
+        )
+        assert after["guard"], f"expected sessionStorage loop guard after auto-reload: {after}"
+        assert not after["hasBtn"], f"update ready button still shown after reload: {after}"
+        assert after["hasMeta"], f"new index.html not served after reload: {after}"
+        world["bob"].request("PATCH", "/api/me/status", {"status": ""})
+        return f"root={root_cc}, asset=immutable, busy held draft, idle auto-reloaded (guard={after['guard']})"
+
+    runner.check("smart auto-reload and cache headers", check_smart_auto_reload)
+
     def check_console_and_errors():
         errors_raw = browser.run("errors", "--json")
         console_raw = browser.run("console", "--json")
@@ -2209,8 +2317,13 @@ def main():
         db_path = tmpdir / "irvc.db"
         media_dir = tmpdir / "media"
         emoji_dir = tmpdir / "emojis"
+        dist_dir = tmpdir / "web" / "dist"
         media_dir.mkdir(parents=True, exist_ok=True)
         emoji_dir.mkdir(parents=True, exist_ok=True)
+        dist_dir.mkdir(parents=True, exist_ok=True)
+        index_path = dist_dir / "index.html"
+        shutil.copy2(repo_root / "web" / "dist" / "index.html", index_path)
+        (dist_dir / "assets").symlink_to(repo_root / "web" / "dist" / "assets", target_is_directory=True)
         (emoji_dir / "shipit.png").write_bytes(make_png(64, 64, (45, 165, 110), (85, 205, 150)))
         (emoji_dir / "partyblob.png").write_bytes(make_png(64, 64, (220, 150, 40), (245, 195, 85)))
 
@@ -2238,7 +2351,7 @@ def main():
                 str(emoji_dir),
                 "--custom-emojis",
             ],
-            cwd=str(repo_root),
+            cwd=str(tmpdir),
             env=env,
             stdout=server_log,
             stderr=subprocess.STDOUT,
@@ -2246,6 +2359,7 @@ def main():
 
         wait_server(base_url, tok_alice, server_proc, log_path)
         world = seed_world(base_url, tok_alice, tok_bob, tmpdir)
+        world["index_path"] = index_path
         run_suite(browser, base_url, world, out_dir, runner)
 
         total_dt = time.monotonic() - runner.started

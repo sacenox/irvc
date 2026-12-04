@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -27,6 +28,7 @@ type event struct {
 	Username  string                     `json:"username,omitempty"`
 	Emoji     *CustomEmoji               `json:"emoji,omitempty"`
 	EmojiName string                     `json:"emojiName,omitempty"`
+	Build     string                     `json:"build,omitempty"`
 }
 
 type VoiceOccupant struct {
@@ -59,10 +61,23 @@ type hub struct {
 	clients map[int64]map[*client]bool
 	voice   map[int64]map[*client]bool
 	db      *sql.DB
+	build   *frontendBuild
 }
 
 func newHub(db *sql.DB) *hub {
-	return &hub{clients: map[int64]map[*client]bool{}, voice: map[int64]map[*client]bool{}, db: db}
+	return &hub{
+		clients: map[int64]map[*client]bool{},
+		voice:   map[int64]map[*client]bool{},
+		db:      db,
+		build:   newFrontendBuild(filepath.Join("web", "dist", "index.html")),
+	}
+}
+
+func (h *hub) buildID() string {
+	if h.build == nil {
+		return ""
+	}
+	return h.build.ID()
 }
 
 func (h *hub) register(c *client) {
@@ -247,6 +262,7 @@ func (h *hub) broadcastPresence() {
 		Users:  h.users(),
 		Roster: h.roster(),
 		Voice:  h.voiceUsers(),
+		Build:  h.buildID(),
 	})
 }
 
@@ -306,6 +322,7 @@ func (c *client) readPump() {
 		if err != nil {
 			return
 		}
+		c.conn.SetReadDeadline(time.Now().Add(pongWait))
 		var in wsIn
 		if json.Unmarshal(msg, &in) != nil {
 			continue
@@ -316,9 +333,11 @@ func (c *client) readPump() {
 		case "typing":
 			c.hub.typing(c, in.ChannelID)
 		case "ping":
-			select {
-			case c.send <- []byte(`{"type":"pong"}`):
-			default:
+			if data, err := json.Marshal(event{Type: "pong", Build: c.hub.buildID()}); err == nil {
+				select {
+				case c.send <- data:
+				default:
+				}
 			}
 		}
 	}

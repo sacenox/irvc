@@ -130,4 +130,5 @@ export interface WSEvent {
   username?: string;
   emoji?: CustomEmoji;
   emojiName?: string;
+  build?: string;
 }
