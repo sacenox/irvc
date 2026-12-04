@@ -39,6 +39,7 @@ import {
 import { api, fetchEmojis } from "../lib/api";
 import { firstChannel, isChat } from "../lib/channels";
 import { EmojiContext } from "../lib/emoji";
+import { setFaviconBadge } from "../lib/favicon";
 import { groupMentions, mentionMuted, useMentions } from "../lib/mentions";
 import { usePresence } from "../lib/presence";
 import { useSettings } from "../lib/settings";
@@ -527,10 +528,17 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
 
   const share = voice.shares.find((s) => s.id === openShare) ?? null;
   const totalUnread = Object.values(unread).reduce((a, b) => a + b, 0);
+  const unreadMentions = mentions.unread
+    .filter((u) => !mentionMuted(settings, u.channelId, u.kind))
+    .reduce((sum, u) => sum + u.count, 0);
+  const hasUnread = totalUnread > 0 || unreadMentions > 0;
 
   useEffect(() => {
     document.title = totalUnread > 0 ? `(${totalUnread}) irvc` : "irvc";
-  }, [totalUnread]);
+    setFaviconBadge(hasUnread);
+  }, [totalUnread, hasUnread]);
+
+  useEffect(() => () => setFaviconBadge(false), []);
 
   useEffect(() => {
     localStorage.setItem(hiddenDmsKey, JSON.stringify(hiddenDms));
@@ -957,9 +965,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
             )}
             unread={unread}
             selected={selected}
-            mentions={mentions.unread
-              .filter((u) => !mentionMuted(settings, u.channelId, u.kind))
-              .reduce((sum, u) => sum + u.count, 0)}
+            mentions={unreadMentions}
             mentionsOpen={view === "mentions"}
             mutedMentions={settings.mutedMentions}
             onOpenMentions={openMentions}

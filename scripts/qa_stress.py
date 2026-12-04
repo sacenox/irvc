@@ -425,6 +425,7 @@ def seed_world(base_url, tok_alice, tok_bob, tmpdir):
     )
 
     return {
+        "bob": bob,
         "channel_id": gid,
         "media_scroll_id": msid,
         "media_scroll_last_id": media_scroll_last["id"],
@@ -1885,6 +1886,51 @@ def run_suite(browser, base_url, world, out_dir, runner):
         return f"topic+status live + persisted across reload (ov={ov_desktop})"
 
     runner.check("channel topics and user status messages: set, render, persist", check_topics_and_statuses)
+
+    def check_unread_favicon():
+        open_general()
+        initial = browser.eval_json(
+            """
+            const href = document.querySelector('link[rel="icon"]')?.getAttribute('href') || '';
+            return { title: document.title, hasRedDot: href.includes('%23ef4444') };
+            """
+        )
+        assert not initial["hasRedDot"], f"expected clean favicon when read: {initial}"
+
+        world["bob"].request(
+            "POST",
+            f"/api/channels/{world['media_scroll_id']}/messages",
+            {"body": "unread favicon ping"},
+        )
+        browser.wait_for(
+            """
+            const href = document.querySelector('link[rel="icon"]')?.getAttribute('href') || '';
+            return href.includes('%23ef4444') && document.title.startsWith('(');
+            """,
+            timeout=8.0,
+            label="favicon red dot shown on unread message",
+        )
+
+        browser.eval_json(
+            """
+            const btn = [...document.querySelectorAll('aside button')].find(b => b.textContent.trim().startsWith('media-scroll'));
+            if (!btn) throw new Error('media-scroll channel button not found');
+            btn.click();
+            return true;
+            """
+        )
+        browser.wait_for(
+            """
+            const href = document.querySelector('link[rel="icon"]')?.getAttribute('href') || '';
+            return !href.includes('%23ef4444') && document.title === 'irvc';
+            """,
+            timeout=8.0,
+            label="favicon red dot cleared after reading",
+        )
+        open_general()
+        return "clean -> red dot on unread -> cleared on read"
+
+    runner.check("favicon red dot badge on unread messages", check_unread_favicon)
 
     def check_narrow_desktop():
         set_viewport(900, 700)
