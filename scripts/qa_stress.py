@@ -1883,7 +1883,111 @@ def run_suite(browser, base_url, world, out_dir, runner):
             timeout=10.0,
             label="topic and status persisted across reload",
         )
-        return f"topic+status live + persisted across reload (ov={ov_desktop})"
+
+        long_topic = "release-window " + ("x" * 241)
+        long_status = "on-call " + ("y" * 112)
+        world["bob"].request("PATCH", f"/api/channels/{world['channel_id']}/topic", {"topic": long_topic})
+        world["bob"].request("PATCH", "/api/me/status", {"status": long_status})
+        browser.wait_for(
+            """
+            const topicBtn = document.querySelector('button[aria-label="edit channel topic"]');
+            const asideText = document.querySelector('aside')?.innerText || '';
+            return !!topicBtn && topicBtn.textContent.startsWith('release-window xxx') && asideText.includes('on-call yyy');
+            """,
+            timeout=8.0,
+            label="live WS topic and peer status updates received",
+        )
+        ov_long = assert_no_horizontal_overflow(browser, "desktop 256-char topic + 120-char status")
+        header_check = browser.eval_json(
+            """
+            const hdr = document.querySelector('main header');
+            const hashSvg = [...hdr.querySelectorAll('svg')].find(s => s.getBoundingClientRect().width > 0);
+            const pinBtn = hdr.querySelector('button[aria-label*="pinned"]');
+            return {
+              hdrW: Math.round(hdr.getBoundingClientRect().width),
+              hashW: hashSvg ? Math.round(hashSvg.getBoundingClientRect().width) : 0,
+              pinRight: pinBtn ? Math.round(pinBtn.getBoundingClientRect().right) : 0,
+              winW: window.innerWidth,
+            };
+            """
+        )
+        assert header_check["hashW"] == 16, f"channel header icon squished: {header_check}"
+        assert header_check["pinRight"] <= header_check["winW"], f"header actions pushed off screen: {header_check}"
+
+        browser.eval_json(
+            """
+            const bobBtn = [...document.querySelectorAll('aside ul li button')].find(b => b.textContent.includes('bob'));
+            if (!bobBtn) throw new Error('bob user row not found');
+            bobBtn.click();
+            return true;
+            """
+        )
+        browser.wait_for(
+            """
+            const hdr = document.querySelector('main header');
+            return !!hdr && hdr.textContent.includes('bob') && hdr.textContent.includes('on-call yyy');
+            """,
+            timeout=8.0,
+            label="DM header displays peer status",
+        )
+        ov_dm = assert_no_horizontal_overflow(browser, "desktop DM header with 120-char peer status")
+
+        open_general()
+        world["bob"].request("PATCH", f"/api/channels/{world['channel_id']}/topic", {"topic": "staging release coordination and qa verification"})
+        world["bob"].request("PATCH", "/api/me/status", {"status": ""})
+        browser.wait_for(
+            """
+            const topicBtn = document.querySelector('button[aria-label="edit channel topic"]');
+            return !!topicBtn && topicBtn.textContent.includes('staging release coordination');
+            """,
+            timeout=8.0,
+            label="topic restored after stress check",
+        )
+
+        browser.eval_json(
+            """
+            const s = JSON.parse(localStorage.getItem('irvc.settings') || '{}');
+            s.fontSize = 'large';
+            localStorage.setItem('irvc.settings', JSON.stringify(s));
+            return true;
+            """
+        )
+        browser.run("open", base_url)
+        browser.wait_for(
+            'return getComputedStyle(document.documentElement).fontSize === "19px";',
+            timeout=10.0,
+            label="legacy large fontSize migrated to 19px pre-paint",
+        )
+        browser.eval_json(
+            """
+            const s = JSON.parse(localStorage.getItem('irvc.settings') || '{}');
+            s.fontSize = 22;
+            localStorage.setItem('irvc.settings', JSON.stringify(s));
+            return true;
+            """
+        )
+        browser.run("open", base_url)
+        browser.wait_for(
+            'return getComputedStyle(document.documentElement).fontSize === "22px";',
+            timeout=10.0,
+            label="max 22px fontSize applied pre-paint",
+        )
+        ov_22 = assert_no_horizontal_overflow(browser, "desktop 22px max font + topic + status")
+        browser.eval_json(
+            """
+            const s = JSON.parse(localStorage.getItem('irvc.settings') || '{}');
+            s.fontSize = 17;
+            localStorage.setItem('irvc.settings', JSON.stringify(s));
+            return true;
+            """
+        )
+        browser.run("open", base_url)
+        browser.wait_for(
+            'return getComputedStyle(document.documentElement).fontSize === "17px";',
+            timeout=10.0,
+            label="restored 17px default fontSize",
+        )
+        return f"topic+status live WS+DM+256c/120c+legacy19px+22px ok (ov={ov_desktop}, long={ov_long}, dm={ov_dm}, 22px={ov_22})"
 
     runner.check("channel topics and user status messages: set, render, persist", check_topics_and_statuses)
 

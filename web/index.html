@@ -13,7 +13,9 @@
           var sz =
             typeof s.fontSize === "number" && isFinite(s.fontSize)
               ? Math.min(22, Math.max(13, Math.round(s.fontSize)))
-              : legacySizes[s.fontSize] || 17;
+              : Object.prototype.hasOwnProperty.call(legacySizes, s.fontSize)
+                ? legacySizes[s.fontSize]
+                : 17;
           root.fontSize = sz + "px";
           var ui = {
             figtree: '"Figtree Variable", "Figtree", ui-sans-serif, system-ui, sans-serif',

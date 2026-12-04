@@ -156,9 +156,9 @@ func (s *Server) handleLogin(c *gin.Context) {
 	}
 	var u User
 	err := s.db.QueryRow(
-		`SELECT id, username, pass_hash, created_at FROM users WHERE username = ?`,
+		`SELECT id, username, pass_hash, created_at, status FROM users WHERE username = ?`,
 		req.Username,
-	).Scan(&u.ID, &u.Username, &u.PassHash, &u.CreatedAt)
+	).Scan(&u.ID, &u.Username, &u.PassHash, &u.CreatedAt, &u.Status)
 	if err != nil || !checkPassword(req.Password, u.PassHash) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid username or password"})
 		return

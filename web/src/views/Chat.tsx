@@ -935,10 +935,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
   }
 
   const shown = channels.find((c) => c.id === selected?.id) ?? selected;
-  const dmPeer =
-    shown?.type === "dm"
-      ? users.find((u) => shown.members?.includes(u.id) && u.id !== user.id)
-      : undefined;
+  const dmPeer = shown?.type === "dm" ? users.find((u) => u.username === shown.name) : undefined;
   const showingShare = view === "channel" && share !== null;
   const inCall = selected?.type === "dm" && voice.channel?.id === selected.id;
 
@@ -1039,13 +1036,13 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
               <>
                 {shown &&
                   (shown.type === "dm" ? (
-                    <AtSign size={16} className="text-faint" />
+                    <AtSign size={16} className="shrink-0 text-faint" />
                   ) : shown.type === "group" ? (
-                    <Users size={16} className="text-faint" />
+                    <Users size={16} className="shrink-0 text-faint" />
                   ) : (
-                    <Hash size={16} className="text-faint" />
+                    <Hash size={16} className="shrink-0 text-faint" />
                   ))}
-                <span className="shrink-0 truncate text-sm font-medium">{shown?.name}</span>
+                <span className="max-w-[50%] shrink-0 truncate text-sm font-medium">{shown?.name}</span>
                 {shown && (shown.type === "text" || shown.type === "group") && shown.topic && (
                   <>
                     <span className="h-3.5 w-px shrink-0 bg-line" aria-hidden="true" />

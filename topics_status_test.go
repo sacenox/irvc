@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -157,5 +158,110 @@ func TestUserStatus(t *testing.T) {
 	tooLong := strings.Repeat("x", maxStatusRunes+1)
 	if w := s.request(r, "ana", "PATCH", "/api/me/status", fmt.Sprintf(`{"status":%q}`, tooLong)); w.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 on long status, got %d", w.Code)
+	}
+}
+
+func TestMigrateExistingDBSafe(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy-main.db")
+	rawDB, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatalf("open legacy db: %v", err)
+	}
+	legacySchema := `
+	CREATE TABLE users (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		username TEXT NOT NULL UNIQUE,
+		pass_hash TEXT NOT NULL,
+		created_at INTEGER NOT NULL
+	);
+	CREATE TABLE sessions (
+		id TEXT PRIMARY KEY,
+		user_id INTEGER NOT NULL,
+		expires_at INTEGER NOT NULL
+	);
+	CREATE TABLE channels (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		type TEXT NOT NULL,
+		name TEXT NOT NULL,
+		position INTEGER NOT NULL,
+		created_at INTEGER NOT NULL,
+		permanent INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE TABLE messages (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		channel_id INTEGER NOT NULL,
+		user_id INTEGER NOT NULL,
+		body TEXT NOT NULL,
+		created_at INTEGER NOT NULL,
+		edited_at INTEGER,
+		preview TEXT,
+		reply_to_id INTEGER,
+		thread_root_id INTEGER
+	);`
+	if _, err := rawDB.Exec(legacySchema); err != nil {
+		t.Fatalf("seed legacy schema: %v", err)
+	}
+	pwHash := hashPassword("password123")
+	if _, err := rawDB.Exec(`INSERT INTO users (id, username, pass_hash, created_at) VALUES (1, 'ana', ?, 100), (2, 'bob', ?, 101)`, pwHash, pwHash); err != nil {
+		t.Fatalf("seed legacy users: %v", err)
+	}
+	if _, err := rawDB.Exec(`INSERT INTO sessions (id, user_id, expires_at) VALUES ('ana', 1, ?)`, int64(1)<<40); err != nil {
+		t.Fatalf("seed legacy session: %v", err)
+	}
+	if _, err := rawDB.Exec(`INSERT INTO channels (id, type, name, position, created_at, permanent) VALUES (1, 'text', 'general', 0, 100, 1), (2, 'text', 'ops', 1, 101, 0)`); err != nil {
+		t.Fatalf("seed legacy channels: %v", err)
+	}
+	if _, err := rawDB.Exec(`INSERT INTO messages (id, channel_id, user_id, body, created_at) VALUES (1, 1, 1, 'existing message', 102)`); err != nil {
+		t.Fatalf("seed legacy messages: %v", err)
+	}
+	rawDB.Close()
+
+	db := OpenDB(path)
+	var nullUsers, nullChannels, msgCount int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM users WHERE status IS NULL`).Scan(&nullUsers); err != nil || nullUsers != 0 {
+		t.Fatalf("unexpected NULL user statuses after migration: count=%d err=%v", nullUsers, err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM channels WHERE topic IS NULL`).Scan(&nullChannels); err != nil || nullChannels != 0 {
+		t.Fatalf("unexpected NULL channel topics after migration: count=%d err=%v", nullChannels, err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM messages WHERE body = 'existing message'`).Scan(&msgCount); err != nil || msgCount != 1 {
+		t.Fatalf("existing message lost after migration: count=%d err=%v", msgCount, err)
+	}
+
+	cfg := LoadConfig()
+	cfg.SessionSecret = "secret"
+	s := &Server{cfg: cfg, db: db, hub: newHub(db)}
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.POST("/api/login", s.handleLogin)
+	authed := r.Group("/api", s.requireAuth)
+	authed.GET("/me", s.handleMe)
+	authed.PATCH("/me/status", s.handleSetStatus)
+	authed.GET("/channels", s.handleChannels)
+	authed.PATCH("/channels/:id/topic", s.handleSetTopic)
+
+	if w := s.request(r, "ana", "PATCH", "/api/me/status", `{"status":"on call"}`); w.Code != http.StatusOK {
+		t.Fatalf("set status on migrated db: %d %s", w.Code, w.Body)
+	}
+	if w := s.request(r, "ana", "PATCH", "/api/channels/2/topic", `{"topic":"incident triage"}`); w.Code != http.StatusOK {
+		t.Fatalf("set topic on migrated db: %d %s", w.Code, w.Body)
+	}
+	db.Close()
+
+	db2 := OpenDB(path)
+	defer db2.Close()
+	s2 := &Server{cfg: cfg, db: db2, hub: newHub(db2)}
+	r2 := gin.New()
+	r2.POST("/api/login", s2.handleLogin)
+	authed2 := r2.Group("/api", s2.requireAuth)
+	authed2.GET("/channels", s2.handleChannels)
+
+	w := s2.request(r2, "", "POST", "/api/login", `{"username":"ana","password":"password123"}`)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"status":"on call"`) {
+		t.Fatalf("login after re-migration missing status: %d %s", w.Code, w.Body)
+	}
+	w = s2.request(r2, "ana", "GET", "/api/channels", "")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"topic":"incident triage"`) {
+		t.Fatalf("channels after re-migration missing topic: %d %s", w.Code, w.Body)
 	}
 }
