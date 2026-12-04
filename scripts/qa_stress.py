@@ -1670,12 +1670,14 @@ def run_suite(browser, base_url, world, out_dir, runner):
               preCode: getComputedStyle(preCode).fontFamily,
               time: getComputedStyle(ts).fontFamily,
               timeNumeric: getComputedStyle(ts).fontVariantNumeric,
+              rootFontSize: getComputedStyle(document.documentElement).fontSize,
               loaded,
               fontReqCount: fontReqs.length,
               externalFonts,
             }};
             """
         )
+        assert default_fonts["rootFontSize"] == "17px", f"default root fontSize not 17px: {default_fonts}"
         assert "Figtree" in default_fonts["body"], f"body font not Figtree: {default_fonts}"
         assert "Figtree" in default_fonts["header"], f"header font not Figtree: {default_fonts}"
         assert "Figtree" in default_fonts["prose"], f"message prose font not Figtree: {default_fonts}"
@@ -1710,6 +1712,17 @@ def run_suite(browser, base_url, world, out_dir, runner):
         open_settings()
         select_field_option("UI font", "JetBrains Mono")
         select_field_option("code font", "System mono")
+        browser.eval_json(
+            """
+            const inc = document.querySelector('button[aria-label="increase text size"]');
+            if (!inc) throw new Error('increase text size button not found');
+            inc.click();
+            inc.click();
+            inc.click();
+            return true;
+            """
+        )
+        time.sleep(0.1)
         open_general()
         switched = browser.eval_json(
             f"""
@@ -1717,6 +1730,7 @@ def run_suite(browser, base_url, world, out_dir, runner):
             return {{
               prose: getComputedStyle(dense.querySelector('.md p')).fontFamily,
               code: getComputedStyle(dense.querySelector('.md code')).fontFamily,
+              rootFontSize: getComputedStyle(document.documentElement).fontSize,
               uiVar: document.documentElement.style.getPropertyValue('--ui-font'),
               monoVar: document.documentElement.style.getPropertyValue('--mono-font'),
               saved: JSON.parse(localStorage.getItem('irvc.settings') || '{{}}'),
@@ -1725,8 +1739,11 @@ def run_suite(browser, base_url, world, out_dir, runner):
         )
         assert "JetBrains Mono" in switched["prose"], f"live UI font switch failed: {switched}"
         assert "JetBrains Mono" not in switched["code"], f"live code font switch failed: {switched}"
+        assert switched["rootFontSize"] == "20px", f"granular font size step failed: {switched}"
         assert switched["saved"].get("font") == "jetbrains-mono", f"UI font not saved: {switched}"
         assert switched["saved"].get("monoFont") == "system-mono", f"code font not saved: {switched}"
+        assert switched["saved"].get("fontSize") == 20, f"fontSize 20 not saved: {switched}"
+        ov_20 = assert_no_horizontal_overflow(browser, "desktop 20px font")
 
         browser.run("open", base_url)
         browser.wait_for(
@@ -1740,6 +1757,7 @@ def run_suite(browser, base_url, world, out_dir, runner):
             return {{
               prose: getComputedStyle(dense.querySelector('.md p')).fontFamily,
               code: getComputedStyle(dense.querySelector('.md code')).fontFamily,
+              rootFontSize: getComputedStyle(document.documentElement).fontSize,
               uiVar: document.documentElement.style.getPropertyValue('--ui-font'),
               monoVar: document.documentElement.style.getPropertyValue('--mono-font'),
             }};
@@ -1749,10 +1767,22 @@ def run_suite(browser, base_url, world, out_dir, runner):
         assert "JetBrains Mono" in reloaded["uiVar"], f"pre-paint --ui-font missing after reload: {reloaded}"
         assert "JetBrains Mono" not in reloaded["code"], f"persisted code font lost after reload: {reloaded}"
         assert "JetBrains Mono" not in reloaded["monoVar"], f"pre-paint --mono-font wrong after reload: {reloaded}"
+        assert reloaded["rootFontSize"] == "20px", f"persisted 20px fontSize lost after reload: {reloaded}"
 
         open_settings()
         select_field_option("UI font", "Figtree")
         select_field_option("code font", "JetBrains Mono")
+        browser.eval_json(
+            """
+            const dec = document.querySelector('button[aria-label="decrease text size"]');
+            if (!dec) throw new Error('decrease text size button not found');
+            dec.click();
+            const reset = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'reset');
+            if (!reset) throw new Error('reset text size button not found');
+            reset.click();
+            return true;
+            """
+        )
         browser.eval_json(
             '[...document.querySelectorAll(\'[aria-label="color mode"] button, [aria-label="color mode"] [role="radio"]\')].find(x => x.textContent.includes("dark")).click(); return true;'
         )
@@ -1765,13 +1795,15 @@ def run_suite(browser, base_url, world, out_dir, runner):
               prose: getComputedStyle(dense.querySelector('.md p')).fontFamily,
               code: getComputedStyle(dense.querySelector('.md code')).fontFamily,
               time: getComputedStyle(dense.querySelector('time')).fontFamily,
+              rootFontSize: getComputedStyle(document.documentElement).fontSize,
             }};
             """
         )
         assert "Figtree" in restored["prose"], f"UI font restore to Figtree failed: {restored}"
         assert "JetBrains Mono" in restored["code"], f"code font restore failed: {restored}"
         assert "JetBrains Mono" in restored["time"], f"time font restore failed: {restored}"
-        return f"loaded={default_fonts['loaded']}, localWoff2={default_fonts['fontReqCount']}, switch+reload+restore verified"
+        assert restored["rootFontSize"] == "17px", f"fontSize restore to 17px failed: {restored}"
+        return f"loaded={default_fonts['loaded']}, localWoff2={default_fonts['fontReqCount']}, 17px->20px->17px+reload verified (ov20={ov_20})"
 
     runner.check("self-hosted Figtree & JetBrains Mono fonts, semantic usage, settings & persistence", check_fonts)
 

@@ -1,7 +1,21 @@
 import { useCallback, useLayoutEffect, useState } from "react";
 import type { GroupMention } from "./types";
 
-export type FontSize = "default" | "normal" | "large";
+export const MIN_FONT_SIZE = 13;
+export const MAX_FONT_SIZE = 22;
+export const DEFAULT_FONT_SIZE = 17;
+
+export type FontSize = number;
+
+export function clampFontSize(value: unknown): number {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, Math.round(value)));
+  }
+  if (value === "default") return 16;
+  if (value === "normal") return DEFAULT_FONT_SIZE;
+  if (value === "large") return 19;
+  return DEFAULT_FONT_SIZE;
+}
 
 export type UiFont = "figtree" | "system" | "jetbrains-mono" | "system-mono";
 
@@ -82,7 +96,7 @@ export const defaultSettings: Settings = {
   collapsePreviews: false,
   ringSound: true,
   screenShareQuality: "720p",
-  fontSize: "normal",
+  fontSize: DEFAULT_FONT_SIZE,
   font: "figtree",
   monoFont: "jetbrains-mono",
   showCustomEmojis: true,
@@ -92,15 +106,13 @@ export const defaultSettings: Settings = {
 
 const key = "irvc.settings";
 
-const fontSizes: Record<FontSize, string> = { default: "", normal: "16px", large: "18px" };
-
 export function loadSettings(): Settings {
   try {
     const raw = JSON.parse(localStorage.getItem(key) ?? "{}") as Partial<Settings>;
     const merged = { ...defaultSettings, ...raw };
     return {
       ...merged,
-      fontSize: merged.fontSize in fontSizes ? merged.fontSize : defaultSettings.fontSize,
+      fontSize: clampFontSize(merged.fontSize),
       font: merged.font in uiFontStacks ? merged.font : defaultSettings.font,
       monoFont: merged.monoFont in monoFontStacks ? merged.monoFont : defaultSettings.monoFont,
     };
@@ -111,10 +123,12 @@ export function loadSettings(): Settings {
 
 export function applyTypography(settings: Pick<Settings, "fontSize" | "font" | "monoFont">) {
   const root = document.documentElement.style;
-  root.fontSize = fontSizes[settings.fontSize];
+  root.fontSize = `${clampFontSize(settings.fontSize)}px`;
   root.setProperty("--ui-font", uiFontStacks[settings.font]);
   root.setProperty("--mono-font", monoFontStacks[settings.monoFont]);
 }
+
+export type SettingsPatch = Partial<Settings> | ((prev: Settings) => Partial<Settings>);
 
 export function useSettings() {
   const [settings, setSettings] = useState<Settings>(loadSettings);
@@ -124,8 +138,8 @@ export function useSettings() {
     applyTypography(settings);
   }, [settings]);
 
-  const update = useCallback((patch: Partial<Settings>) => {
-    setSettings((s) => ({ ...s, ...patch }));
+  const update = useCallback((patch: SettingsPatch) => {
+    setSettings((s) => ({ ...s, ...(typeof patch === "function" ? patch(s) : patch) }));
   }, []);
 
   return { settings, update };

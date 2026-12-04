@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronDown, Moon, Sun, Trash2, Upload } from "lucide-react";
+import { Check, ChevronDown, Minus, Moon, Plus, Sun, Trash2, Upload } from "lucide-react";
 import { Room } from "livekit-client";
 import {
   Combobox,
@@ -20,13 +20,17 @@ import { Button, Field, IconButton, Section, Select, Slider, TextInput, Toggle }
 import { deleteEmoji, uploadEmoji } from "../lib/api";
 import { useEmojis } from "../lib/emoji";
 import {
+  DEFAULT_FONT_SIZE,
+  MAX_FONT_SIZE,
+  MIN_FONT_SIZE,
+  clampFontSize,
   monoFontOptions,
   uiFontOptions,
   type AudioPresetName,
-  type FontSize,
   type MonoFont,
   type ScreenShareQuality,
   type Settings as Prefs,
+  type SettingsPatch,
   type UiFont,
 } from "../lib/settings";
 import { toast, toastInfo } from "../lib/toast";
@@ -83,7 +87,7 @@ export default function SettingsView({
   trusted,
 }: {
   settings: Prefs;
-  update: (patch: Partial<Prefs>) => void;
+  update: (patch: SettingsPatch) => void;
   voice: Voice;
   trusted: boolean;
   theme: {
@@ -118,17 +122,52 @@ export default function SettingsView({
             options={monoFontOptions}
           />
         </Field>
-        <Field label="text size">
-          <Select
-            value={settings.fontSize}
-            onChange={(v) => update({ fontSize: v as FontSize })}
-            options={[
-              { value: "default", label: "default" },
-              { value: "normal", label: "medium" },
-              { value: "large", label: "help i'm old" },
-            ]}
-          />
-        </Field>
+        <div className="space-y-1.5 px-2 py-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm text-muted">text size</span>
+            <div className="flex items-center gap-2">
+              {settings.fontSize !== DEFAULT_FONT_SIZE && (
+                <button
+                  type="button"
+                  onClick={() => update({ fontSize: DEFAULT_FONT_SIZE })}
+                  className="text-xs text-faint hover:text-fg"
+                >
+                  reset
+                </button>
+              )}
+              <span className="min-w-10 text-right font-mono text-xs tabular-nums text-fg">
+                {settings.fontSize}px
+              </span>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <IconButton
+              label="decrease text size"
+              size="sm"
+              disabled={settings.fontSize <= MIN_FONT_SIZE}
+              onClick={() => update((s) => ({ fontSize: clampFontSize(s.fontSize - 1) }))}
+            >
+              <Minus size={14} aria-hidden="true" />
+            </IconButton>
+            <Slider
+              min={MIN_FONT_SIZE}
+              max={MAX_FONT_SIZE}
+              step={1}
+              value={settings.fontSize}
+              label="text size"
+              onChange={(v) => update({ fontSize: clampFontSize(v) })}
+              className="min-w-0 flex-1"
+            />
+            <IconButton
+              label="increase text size"
+              size="sm"
+              disabled={settings.fontSize >= MAX_FONT_SIZE}
+              onClick={() => update((s) => ({ fontSize: clampFontSize(s.fontSize + 1) }))}
+            >
+              <Plus size={14} aria-hidden="true" />
+            </IconButton>
+          </div>
+        </div>
         <Toggle label="skittles" checked={prefs.skittles} onChange={setSkittles} />
         <Field label="palette">
           <Select
