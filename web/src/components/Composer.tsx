@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -21,7 +22,7 @@ import {
   type TriggerDefinition,
   type TriggerMenuDataItem,
 } from "@ui-sdk/react/trigger-menu";
-import { Button, IconButton, Popover, PopoverContent, PopoverTrigger, TextInput } from "@/ui";
+import { Button, IconButton, Popover, PopoverContent, PopoverTrigger } from "@/ui";
 import { api, gifs, upload } from "../lib/api";
 import { standardEmojis, useEmojis, type EmojiItem } from "../lib/emoji";
 import { groupMentions } from "../lib/mentions";
@@ -29,6 +30,7 @@ import { userColor } from "../lib/scheme";
 import { toast } from "../lib/toast";
 import type { Channel, Gif, Message, UserSummary } from "../lib/types";
 import EmojiPicker from "./EmojiPicker";
+import GifPicker, { type GifPickerState } from "./GifPicker";
 
 const maxSuggestions = 8;
 
@@ -60,7 +62,7 @@ export default function Composer({
   const { custom: customEmojis, showCustom, autocomplete: emojiAutocomplete } = useEmojis();
   const [body, setBody] = useState("");
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
-  const [picker, setPicker] = useState<{ gifs: Gif[]; query: string } | null>(null);
+  const [picker, setPicker] = useState<GifPickerState | null>(null);
   const [dragging, setDragging] = useState(false);
   const [uploadState, setUploadState] = useState<{
     filename: string;
@@ -216,12 +218,37 @@ export default function Composer({
     else if (failed.length > 1) toast(`${failed.length} uploads failed: ${failed[0]}`);
   }
 
-  async function openGifs(query: string) {
+  const fetchGifs = useCallback(async (query: string, resetQuery: boolean) => {
     const req = ++gifReq.current;
+    const trimmed = query.trim();
+    setPicker((cur) => ({
+      gifs: cur && !resetQuery ? cur.gifs : [],
+      query: resetQuery || !cur ? query : cur.query,
+      searchedQuery: trimmed,
+      loading: true,
+      error: null,
+    }));
     try {
-      const found = await gifs(query);
-      if (gifReq.current === req) setPicker({ gifs: found, query });
-    } catch {}
+      const found = await gifs(trimmed);
+      if (gifReq.current === req) {
+        setPicker((cur) => (cur ? { ...cur, gifs: found, loading: false, error: null } : null));
+      }
+    } catch (e) {
+      if (gifReq.current === req) {
+        const msg = e instanceof Error ? e.message : "could not load gifs";
+        setPicker((cur) => (cur ? { ...cur, gifs: [], loading: false, error: msg } : null));
+      }
+    }
+  }, []);
+
+  const searchGifs = useCallback((query: string) => void fetchGifs(query, false), [fetchGifs]);
+
+  const updateGifQuery = useCallback((query: string) => {
+    setPicker((cur) => (cur ? { ...cur, query } : null));
+  }, []);
+
+  function openGifs(query: string) {
+    void fetchGifs(query, true);
   }
 
   function closeGifs() {
@@ -526,11 +553,13 @@ export default function Composer({
             </PopoverContent>
           </Popover>
           <Popover
+            modal="trap-focus"
+            container={typeof document === "undefined" ? undefined : document.body}
             open={picker !== null}
             onOpenChange={(next) => {
               if (next) {
                 setShowEmojiPicker(false);
-                void openGifs("");
+                openGifs("");
               } else {
                 closeGifs();
               }
@@ -548,13 +577,13 @@ export default function Composer({
               align="start"
               sideOffset={8}
               aria-label="gif picker"
-              className="w-[min(24rem,calc(100vw-1rem))] p-2"
+              className="p-0"
             >
               {picker && (
                 <GifPicker
                   state={picker}
-                  onChange={setPicker}
-                  onSearch={openGifs}
+                  onQueryChange={updateGifQuery}
+                  onSearch={searchGifs}
                   onPick={pickGif}
                   onClose={closeGifs}
                 />
@@ -641,58 +670,5 @@ export default function Composer({
         </TriggerMenuContent>
       </TriggerMenu>
     </div>
-  );
-}
-
-function GifPicker({
-  state,
-  onChange,
-  onSearch,
-  onPick,
-  onClose,
-}: {
-  state: { gifs: Gif[]; query: string };
-  onChange: (state: { gifs: Gif[]; query: string }) => void;
-  onSearch: (query: string) => void;
-  onPick: (g: Gif) => void;
-  onClose: () => void;
-}) {
-  return (
-    <>
-      <div className="flex items-center gap-1.5">
-        <TextInput
-          autoFocus
-          value={state.query}
-          onValueChange={(query) => onChange({ ...state, query })}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              onSearch(state.query.trim());
-            }
-          }}
-          placeholder="search gifs"
-          aria-label="search gifs"
-        />
-        <IconButton label="close gif picker" size="sm" onClick={onClose}>
-          <X />
-        </IconButton>
-      </div>
-      {state.gifs.length === 0 ? (
-        <p className="px-1 py-3 text-sm text-faint">no results</p>
-      ) : (
-        <div className="mt-1.5 grid max-h-72 grid-cols-3 gap-1 overflow-y-auto">
-          {state.gifs.map((g) => (
-            <button
-              key={g.url}
-              type="button"
-              onClick={() => onPick(g)}
-              className="overflow-hidden rounded-md border border-line transition-colors hover:border-accent/60"
-            >
-              <img src={g.preview} alt="" loading="lazy" className="h-24 w-full object-cover" />
-            </button>
-          ))}
-        </div>
-      )}
-    </>
   );
 }
