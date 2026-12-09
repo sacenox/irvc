@@ -66,7 +66,7 @@ import type {
 import CallView from "../components/CallView";
 import Composer from "../components/Composer";
 import MessageActions from "../components/MessageActions";
-import MessageList from "../components/MessageList";
+import MessageList, { type JumpTarget } from "../components/MessageList";
 import { hasMedia } from "../lib/media";
 import ScreenShareView from "../components/ScreenShare";
 import Sidebar from "../components/Sidebar";
@@ -172,10 +172,8 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
   const [threadReplyTo, setThreadReplyTo] = useState<Message | null>(null);
   const [highlightedId, setHighlightedId] = useState<number | null>(null);
   const highlightTimer = useRef<number | null>(null);
-  const [jumpTarget, setJumpTarget] = useState<{ id: number; seq: number } | null>(null);
-  const [threadJumpTarget, setThreadJumpTarget] = useState<{ id: number; seq: number } | null>(
-    null,
-  );
+  const [jumpTarget, setJumpTarget] = useState<JumpTarget | null>(null);
+  const [threadJumpTarget, setThreadJumpTarget] = useState<JumpTarget | null>(null);
   const jumpSeq = useRef(0);
   const pendingJump = useRef<{
     channelId: number;
@@ -669,6 +667,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
       }
       setThread(null);
       setThreadReplyTo(null);
+      setThreadJumpTarget(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -1014,15 +1013,24 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
   }
 
   function jumpToMessage(id: number, inThread = false) {
-    const scope = inThread
-      ? document.querySelector<HTMLElement>('aside[aria-label="thread"]')
-      : document;
-    const el = scope?.querySelector<HTMLElement>(`[data-msg-id="${id}"]`);
-    if (!el) {
+    if (inThread) {
+      if (thread?.root.id === id) {
+        flashHighlight(id);
+        return;
+      }
+      if (!thread?.replies.some((m) => m.id === id)) {
+        toast("older message not loaded");
+        return;
+      }
+      setThreadJumpTarget({ id, seq: ++jumpSeq.current, smooth: true });
+      flashHighlight(id);
+      return;
+    }
+    if (!messages.some((m) => m.id === id)) {
       toast("older message not loaded");
       return;
     }
-    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    setJumpTarget({ id, seq: ++jumpSeq.current, smooth: true });
     flashHighlight(id);
   }
 
@@ -1036,6 +1044,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
     setActive(null);
     setShowPins(false);
     setThreadReplyTo(null);
+    setThreadJumpTarget(null);
     try {
       const data = await api<ThreadResponse>(`/messages/${m.id}/thread`);
       if (selectedId.current === m.channelId) setThread(data);
@@ -1508,6 +1517,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
                   onClose={() => {
                     setThread(null);
                     setThreadReplyTo(null);
+                    setThreadJumpTarget(null);
                   }}
                 />
               )}

@@ -12,6 +12,141 @@ import { userColor } from "../lib/scheme";
 
 const topZone = 200;
 
+export type JumpTarget = {
+  id: number;
+  seq: number;
+  smooth?: boolean;
+};
+
+type Anchor = {
+  id: number;
+  top: number;
+};
+
+type ScrollState = {
+  stick: boolean;
+  programmaticTop: number | null;
+  scrollTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+  anchor: Anchor | null;
+  handledJump: number;
+  jumpPending: boolean;
+  smoothJumping: boolean;
+  smoothTimer: number | null;
+};
+
+function findAnchor(el: HTMLElement): Anchor | null {
+  const rows = el.querySelectorAll<HTMLElement>("[data-msg-id]");
+  if (rows.length === 0) return null;
+  const elRect = el.getBoundingClientRect();
+  let lo = 0;
+  let hi = rows.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (rows[mid].getBoundingClientRect().top < elRect.top) lo = mid + 1;
+    else hi = mid;
+  }
+  let row = rows[Math.min(lo, rows.length - 1)];
+  if (lo > 0 && lo < rows.length && row.getBoundingClientRect().top >= elRect.bottom) {
+    row = rows[lo - 1];
+  }
+  const id = Number(row.dataset.msgId);
+  if (!Number.isFinite(id)) return null;
+  return { id, top: row.getBoundingClientRect().top - elRect.top };
+}
+
+function syncMetrics(el: HTMLDivElement, s: ScrollState) {
+  s.scrollTop = el.scrollTop;
+  s.scrollHeight = el.scrollHeight;
+  s.clientHeight = el.clientHeight;
+}
+
+function setStick(el: HTMLDivElement, s: ScrollState, next: boolean) {
+  s.stick = next;
+  el.style.overflowAnchor = next ? "none" : "auto";
+  if (next) s.anchor = null;
+}
+
+function clearSmoothJump(s: ScrollState) {
+  s.smoothJumping = false;
+  if (s.smoothTimer !== null) {
+    clearTimeout(s.smoothTimer);
+    s.smoothTimer = null;
+  }
+}
+
+function pinToBottom(el: HTMLDivElement, s: ScrollState) {
+  if (!s.stick || s.jumpPending || s.smoothJumping) return;
+  const prevTop = el.scrollTop;
+  el.scrollTop = el.scrollHeight;
+  if (Math.abs(el.scrollTop - prevTop) >= 0.5) {
+    s.programmaticTop = el.scrollTop;
+  }
+  syncMetrics(el, s);
+}
+
+function restoreAnchor(el: HTMLDivElement, s: ScrollState, force: boolean) {
+  if (s.stick || s.jumpPending || s.smoothJumping) return;
+  if (
+    !force &&
+    Math.abs(el.scrollHeight - s.scrollHeight) < 0.5 &&
+    Math.abs(el.clientHeight - s.clientHeight) < 0.5
+  ) {
+    return;
+  }
+  const current = s.anchor;
+  if (!current) {
+    syncMetrics(el, s);
+    s.anchor = findAnchor(el);
+    return;
+  }
+  const row = el.querySelector<HTMLElement>(`[data-msg-id="${current.id}"]`);
+  if (!row) {
+    syncMetrics(el, s);
+    s.anchor = findAnchor(el);
+    return;
+  }
+  const elTop = el.getBoundingClientRect().top;
+  const delta = row.getBoundingClientRect().top - elTop - current.top;
+  if (Math.abs(delta) >= 0.5) {
+    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+    const next = Math.min(maxScroll, Math.max(0, el.scrollTop + delta));
+    if (Math.abs(next - el.scrollTop) >= 0.5) {
+      el.scrollTop = next;
+      s.programmaticTop = el.scrollTop;
+    }
+  }
+  syncMetrics(el, s);
+  s.anchor = { id: current.id, top: row.getBoundingClientRect().top - elTop };
+}
+
+type PagingState = {
+  hasMore: boolean;
+  loadingOlder: boolean;
+  onLoadOlder: () => void;
+  hasNewer: boolean;
+  loadingNewer: boolean;
+  onLoadNewer?: () => void;
+};
+
+function checkPaging(el: HTMLDivElement, s: ScrollState, p: PagingState) {
+  if (s.jumpPending || s.smoothJumping) return;
+  if (
+    p.hasMore &&
+    !p.loadingOlder &&
+    (el.scrollTop <= topZone || el.scrollHeight <= el.clientHeight)
+  ) {
+    p.onLoadOlder();
+  }
+  if (p.hasNewer && !p.loadingNewer && p.onLoadNewer) {
+    const remaining = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (remaining <= topZone || el.scrollHeight <= el.clientHeight) {
+      p.onLoadNewer();
+    }
+  }
+}
+
 export function isMentioned(body: string, username: string) {
   return new RegExp(`(^|[^\\w-])@${username}(?![\\w-])`, "i").test(body);
 }
@@ -67,7 +202,7 @@ export default function MessageList({
   editing: { id: number; body: string } | null;
   activeId: number | null;
   highlightedId?: number | null;
-  jumpTarget?: { id: number; seq: number } | null;
+  jumpTarget?: JumpTarget | null;
   onSelect: (msg: Message, anchor: HTMLElement) => void;
   onReact?: (msg: Message, reaction: Reaction) => void;
   onJumpTo?: (id: number) => void;
@@ -82,62 +217,24 @@ export default function MessageList({
   onSaveEdit: () => void;
 }) {
   const list = useRef<HTMLDivElement>(null);
-  const stick = useRef(true);
-  const pinned = useRef<number | null>(null);
-  const gap = useRef(0);
-  const handledJump = useRef(0);
-  const jumpPending = useRef(false);
-  jumpPending.current =
-    jumpTarget !== null && jumpTarget !== undefined && jumpTarget.seq !== handledJump.current;
-
-  const measure = () => {
-    const el = list.current;
-    if (el) gap.current = el.scrollHeight - el.clientHeight - el.scrollTop;
-  };
-
-  const pin = () => {
-    const el = list.current;
-    if (!el || !stick.current || jumpPending.current) return;
-    el.scrollTop = el.scrollHeight;
-    pinned.current = el.scrollTop;
-    measure();
-  };
-
-  const head = useRef(messages[0]?.id);
-  useLayoutEffect(() => {
-    const el = list.current;
-    if (!el) return;
-    const id = messages[0]?.id;
-    if (jumpTarget && jumpTarget.seq !== handledJump.current) {
-      const target = el.querySelector<HTMLElement>(`[data-msg-id="${jumpTarget.id}"]`);
-      if (target) {
-        handledJump.current = jumpTarget.seq;
-        jumpPending.current = false;
-        stick.current = false;
-        pinned.current = null;
-        const elRect = el.getBoundingClientRect();
-        const targetRect = target.getBoundingClientRect();
-        const targetTop = targetRect.top - elRect.top + el.scrollTop;
-        el.scrollTop = Math.max(0, targetTop - (el.clientHeight - target.offsetHeight) / 2);
-      }
-      head.current = id;
-      measure();
-      return;
-    }
-    const older =
-      id !== undefined &&
-      head.current !== undefined &&
-      id < head.current &&
-      messages.some((m) => m.id === head.current);
-    if (older) {
-      el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight - gap.current);
-      pinned.current = el.scrollTop;
-    } else pin();
-    head.current = id;
-    measure();
+  const scrollState = useRef<ScrollState>({
+    stick: true,
+    programmaticTop: null,
+    scrollTop: 0,
+    scrollHeight: 0,
+    clientHeight: 0,
+    anchor: null,
+    handledJump: 0,
+    jumpPending: false,
+    smoothJumping: false,
+    smoothTimer: null,
   });
+  scrollState.current.jumpPending =
+    jumpTarget !== null &&
+    jumpTarget !== undefined &&
+    jumpTarget.seq !== scrollState.current.handledJump;
 
-  const paging = useRef({
+  const paging = useRef<PagingState>({
     hasMore,
     loadingOlder,
     onLoadOlder,
@@ -147,56 +244,168 @@ export default function MessageList({
   });
   paging.current = { hasMore, loadingOlder, onLoadOlder, hasNewer, loadingNewer, onLoadNewer };
 
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    const s = scrollState.current;
+    el.style.overflowAnchor = s.stick ? "none" : "auto";
+
+    if (jumpTarget && jumpTarget.seq !== s.handledJump) {
+      const target = el.querySelector<HTMLElement>(`[data-msg-id="${jumpTarget.id}"]`);
+      if (target) {
+        s.handledJump = jumpTarget.seq;
+        s.jumpPending = false;
+        clearSmoothJump(s);
+        const elRect = el.getBoundingClientRect();
+        const targetRect = target.getBoundingClientRect();
+        const targetTop = targetRect.top - elRect.top + el.scrollTop;
+        const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+        const desired = Math.min(
+          maxScroll,
+          Math.max(0, targetTop - (el.clientHeight - target.offsetHeight) / 2),
+        );
+        const needsScroll = Math.abs(desired - el.scrollTop) >= 1;
+        const staysPinned =
+          !needsScroll && s.stick && !paging.current.hasNewer && desired >= maxScroll - 1;
+        if (!staysPinned) {
+          setStick(el, s, false);
+        }
+        if (needsScroll) {
+          const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+          if (jumpTarget.smooth && !reduced) {
+            s.smoothJumping = true;
+            s.anchor = null;
+            s.programmaticTop = null;
+            s.smoothTimer = window.setTimeout(() => {
+              clearSmoothJump(s);
+              if (list.current) {
+                syncMetrics(list.current, s);
+                if (!s.stick) s.anchor = findAnchor(list.current);
+                checkPaging(list.current, s, paging.current);
+              }
+            }, 800);
+            el.scrollTo({ top: desired, behavior: "smooth" });
+          } else {
+            el.scrollTop = desired;
+            s.programmaticTop = el.scrollTop;
+            syncMetrics(el, s);
+            s.anchor = findAnchor(el);
+          }
+        } else {
+          syncMetrics(el, s);
+          if (!s.stick) s.anchor = findAnchor(el);
+        }
+      } else {
+        syncMetrics(el, s);
+      }
+      return;
+    }
+
+    if (s.stick) {
+      pinToBottom(el, s);
+    } else {
+      restoreAnchor(el, s, true);
+    }
+  }, [messages, loadingOlder, loadingNewer, jumpTarget, collapsed, hidePreviews]);
+
   useEffect(() => {
     const el = list.current;
     if (!el) return;
-    const loadOlder = () => {
-      const { hasMore, loadingOlder, onLoadOlder } = paging.current;
-      if (!hasMore || loadingOlder || jumpPending.current) return;
-      if (el.scrollTop > topZone && el.scrollHeight > el.clientHeight) return;
-      onLoadOlder();
+    const s = scrollState.current;
+    const finishSmooth = () => {
+      if (!s.smoothJumping) return;
+      clearSmoothJump(s);
+      syncMetrics(el, s);
+      if (!s.stick) s.anchor = findAnchor(el);
+      checkPaging(el, s, paging.current);
     };
-    const loadNewer = () => {
-      const { hasNewer, loadingNewer, onLoadNewer } = paging.current;
-      if (!hasNewer || loadingNewer || !onLoadNewer || jumpPending.current) return;
-      const remaining = el.scrollHeight - el.scrollTop - el.clientHeight;
-      if (remaining > topZone && el.scrollHeight > el.clientHeight) return;
-      onLoadNewer();
+    const onLayout = () => {
+      if (s.stick) pinToBottom(el, s);
+      else restoreAnchor(el, s, false);
     };
     const ro = new ResizeObserver(() => {
-      pin();
-      loadOlder();
-      loadNewer();
+      onLayout();
+      checkPaging(el, s, paging.current);
     });
     ro.observe(el);
     if (el.firstElementChild) ro.observe(el.firstElementChild);
-    const onMedia = () => pin();
-    const onScroll = () => {
-      const atBottom =
-        !paging.current.hasNewer && el.scrollTop + el.clientHeight >= el.scrollHeight - 4;
-      if (pinned.current === null || Math.abs(el.scrollTop - pinned.current) > 1.5) {
-        stick.current = atBottom;
-        if (!atBottom) pinned.current = null;
-        measure();
+    const onWheel = (e: WheelEvent) => {
+      if (s.smoothJumping) {
+        clearSmoothJump(s);
+        if (!s.stick) s.anchor = findAnchor(el);
       }
-      loadOlder();
-      loadNewer();
+      if (e.deltaY < 0 && el.scrollTop > 0) {
+        s.programmaticTop = null;
+        if (s.stick) {
+          setStick(el, s, false);
+          s.anchor = findAnchor(el);
+        }
+      }
+    };
+    const onUserInteract = () => {
+      if (s.smoothJumping) {
+        clearSmoothJump(s);
+        if (!s.stick) s.anchor = findAnchor(el);
+      }
+    };
+    const onScroll = () => {
+      if (s.smoothJumping) {
+        syncMetrics(el, s);
+        if (s.smoothTimer !== null) clearTimeout(s.smoothTimer);
+        s.smoothTimer = window.setTimeout(finishSmooth, 150);
+        return;
+      }
+      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+      const remaining = maxScroll - el.scrollTop;
+      const prevTop = s.scrollTop;
+      const layoutChanged =
+        Math.abs(el.scrollHeight - s.scrollHeight) >= 0.5 ||
+        Math.abs(el.clientHeight - s.clientHeight) >= 0.5;
+      const isProgrammatic =
+        s.programmaticTop !== null && Math.abs(el.scrollTop - s.programmaticTop) < 1;
+      if (isProgrammatic) {
+        s.programmaticTop = null;
+      }
+      if (!isProgrammatic) {
+        const movedUp = el.scrollTop < prevTop - 0.5;
+        const movedDown =
+          el.scrollTop > prevTop + 0.5 || (el.scrollTop > prevTop && remaining <= 0.5);
+        if (movedUp && !(layoutChanged && remaining <= 1)) {
+          setStick(el, s, false);
+        } else if (!paging.current.hasNewer && remaining <= 4 && (movedDown || s.stick)) {
+          setStick(el, s, true);
+        } else if (remaining > 4 && !layoutChanged) {
+          setStick(el, s, false);
+        }
+      }
+      syncMetrics(el, s);
+      if (!s.stick) s.anchor = findAnchor(el);
+      checkPaging(el, s, paging.current);
     };
     el.addEventListener("scroll", onScroll, { passive: true });
-    el.addEventListener("load", onMedia, true);
-    el.addEventListener("loadedmetadata", onMedia, true);
+    el.addEventListener("scrollend", finishSmooth, { passive: true });
+    el.addEventListener("wheel", onWheel, { passive: true });
+    el.addEventListener("touchstart", onUserInteract, { passive: true });
+    el.addEventListener("pointerdown", onUserInteract, { passive: true });
+    el.addEventListener("load", onLayout, true);
+    el.addEventListener("loadedmetadata", onLayout, true);
     return () => {
+      clearSmoothJump(s);
       ro.disconnect();
       el.removeEventListener("scroll", onScroll);
-      el.removeEventListener("load", onMedia, true);
-      el.removeEventListener("loadedmetadata", onMedia, true);
+      el.removeEventListener("scrollend", finishSmooth);
+      el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("touchstart", onUserInteract);
+      el.removeEventListener("pointerdown", onUserInteract);
+      el.removeEventListener("load", onLayout, true);
+      el.removeEventListener("loadedmetadata", onLayout, true);
     };
   }, []);
 
   return (
     <div
       ref={list}
-      className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-2 [overflow-anchor:none] [scrollbar-gutter:stable]"
+      className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-2 [scrollbar-gutter:stable]"
     >
       <div>
         {loadingOlder && (
