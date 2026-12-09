@@ -30,6 +30,8 @@ export default function MessageList({
   messages,
   hasMore,
   loadingOlder,
+  hasNewer = false,
+  loadingNewer = false,
   username,
   mutedMentions,
   collapsed,
@@ -38,11 +40,13 @@ export default function MessageList({
   editing,
   activeId,
   highlightedId,
+  jumpTarget,
   onSelect,
   onReact,
   onJumpTo,
   onOpenThread,
   onLoadOlder,
+  onLoadNewer,
   onToggleImages,
   onTogglePreview,
   onRemovePreview,
@@ -53,6 +57,8 @@ export default function MessageList({
   messages: Message[];
   hasMore: boolean;
   loadingOlder: boolean;
+  hasNewer?: boolean;
+  loadingNewer?: boolean;
   username: string;
   mutedMentions: GroupMention[];
   collapsed: Set<number>;
@@ -61,11 +67,13 @@ export default function MessageList({
   editing: { id: number; body: string } | null;
   activeId: number | null;
   highlightedId?: number | null;
+  jumpTarget?: { id: number; seq: number } | null;
   onSelect: (msg: Message, anchor: HTMLElement) => void;
   onReact?: (msg: Message, reaction: Reaction) => void;
   onJumpTo?: (id: number) => void;
   onOpenThread?: (msg: Message) => void;
   onLoadOlder: () => void;
+  onLoadNewer?: () => void;
   onToggleImages: (id: number) => void;
   onTogglePreview: (id: number) => void;
   onRemovePreview: (msg: Message) => void;
@@ -77,6 +85,10 @@ export default function MessageList({
   const stick = useRef(true);
   const pinned = useRef<number | null>(null);
   const gap = useRef(0);
+  const handledJump = useRef(0);
+  const jumpPending = useRef(false);
+  jumpPending.current =
+    jumpTarget !== null && jumpTarget !== undefined && jumpTarget.seq !== handledJump.current;
 
   const measure = () => {
     const el = list.current;
@@ -85,7 +97,7 @@ export default function MessageList({
 
   const pin = () => {
     const el = list.current;
-    if (!el || !stick.current) return;
+    if (!el || !stick.current || jumpPending.current) return;
     el.scrollTop = el.scrollHeight;
     pinned.current = el.scrollTop;
     measure();
@@ -96,6 +108,22 @@ export default function MessageList({
     const el = list.current;
     if (!el) return;
     const id = messages[0]?.id;
+    if (jumpTarget && jumpTarget.seq !== handledJump.current) {
+      const target = el.querySelector<HTMLElement>(`[data-msg-id="${jumpTarget.id}"]`);
+      if (target) {
+        handledJump.current = jumpTarget.seq;
+        jumpPending.current = false;
+        stick.current = false;
+        pinned.current = null;
+        const elRect = el.getBoundingClientRect();
+        const targetRect = target.getBoundingClientRect();
+        const targetTop = targetRect.top - elRect.top + el.scrollTop;
+        el.scrollTop = Math.max(0, targetTop - (el.clientHeight - target.offsetHeight) / 2);
+      }
+      head.current = id;
+      measure();
+      return;
+    }
     const older =
       id !== undefined &&
       head.current !== undefined &&
@@ -109,33 +137,50 @@ export default function MessageList({
     measure();
   });
 
-  const paging = useRef({ hasMore, loadingOlder, onLoadOlder });
-  paging.current = { hasMore, loadingOlder, onLoadOlder };
+  const paging = useRef({
+    hasMore,
+    loadingOlder,
+    onLoadOlder,
+    hasNewer,
+    loadingNewer,
+    onLoadNewer,
+  });
+  paging.current = { hasMore, loadingOlder, onLoadOlder, hasNewer, loadingNewer, onLoadNewer };
 
   useEffect(() => {
     const el = list.current;
     if (!el) return;
     const loadOlder = () => {
       const { hasMore, loadingOlder, onLoadOlder } = paging.current;
-      if (!hasMore || loadingOlder) return;
+      if (!hasMore || loadingOlder || jumpPending.current) return;
       if (el.scrollTop > topZone && el.scrollHeight > el.clientHeight) return;
       onLoadOlder();
+    };
+    const loadNewer = () => {
+      const { hasNewer, loadingNewer, onLoadNewer } = paging.current;
+      if (!hasNewer || loadingNewer || !onLoadNewer || jumpPending.current) return;
+      const remaining = el.scrollHeight - el.scrollTop - el.clientHeight;
+      if (remaining > topZone && el.scrollHeight > el.clientHeight) return;
+      onLoadNewer();
     };
     const ro = new ResizeObserver(() => {
       pin();
       loadOlder();
+      loadNewer();
     });
     ro.observe(el);
     if (el.firstElementChild) ro.observe(el.firstElementChild);
     const onMedia = () => pin();
     const onScroll = () => {
-      const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 4;
+      const atBottom =
+        !paging.current.hasNewer && el.scrollTop + el.clientHeight >= el.scrollHeight - 4;
       if (pinned.current === null || Math.abs(el.scrollTop - pinned.current) > 1.5) {
         stick.current = atBottom;
         if (!atBottom) pinned.current = null;
         measure();
       }
       loadOlder();
+      loadNewer();
     };
     el.addEventListener("scroll", onScroll, { passive: true });
     el.addEventListener("load", onMedia, true);
@@ -203,6 +248,9 @@ export default function MessageList({
             </Fragment>
           );
         })}
+        {loadingNewer && (
+          <div className="py-2 text-center text-[0.7rem] text-faint">loading newer messages…</div>
+        )}
       </div>
     </div>
   );
@@ -291,7 +339,13 @@ function Row({
 
   if (action) {
     return (
-      <div className="flex items-baseline gap-2 px-3 py-1 text-sm italic md:px-4">
+      <div
+        data-msg-id={m.id}
+        className={cn(
+          "flex items-baseline gap-2 px-3 py-1 text-sm italic transition-colors md:px-4",
+          highlighted && "bg-raised",
+        )}
+      >
         <span
           className="not-italic text-accent"
           style={{ color: userColor(m.username, "var(--accent)") }}

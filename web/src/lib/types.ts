@@ -91,6 +91,17 @@ export interface MentionPage {
 export interface MessagePage {
   messages: Message[];
   hasMore: boolean;
+  hasNewer?: boolean;
+}
+
+export interface SearchResult {
+  message: Message;
+  channel: Channel;
+}
+
+export interface SearchPage {
+  results: SearchResult[];
+  hasMore: boolean;
 }
 
 export interface Gif {
