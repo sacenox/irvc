@@ -1,4 +1,4 @@
-const embedPattern = /!\[([^\]]*)\]\(([^)]+)\)/g;
+const embedPattern = /!\[((?:\\.|[^\]\\])*)\]\(([^)]+)\)/g;
 
 export function isVideo(url: string) {
   return /\.(mp4|webm)(?:[?#]|$)/i.test(url);
@@ -17,7 +17,9 @@ export function isUploadedFile(url: string) {
 }
 
 export function uploadMarkdown(name: string, url: string) {
-  const label = (name.trim() || "file").replace(/[\\[\]]/g, "\\$&").replace(/[\r\n]+/g, " ");
+  const label = (name.trim() || "file")
+    .replace(/[\\[\]*`~<>]/g, "\\$&")
+    .replace(/[\r\n]+/g, " ");
   return isInlineMedia(url) ? `![${label}](${url})` : `[${label}](${url})`;
 }
 
@@ -32,7 +34,7 @@ export function attachmentNames(body: string) {
   const names: string[] = [];
   for (const m of body.matchAll(embedPattern)) {
     if (!isUploadedFile(m[2])) {
-      names.push(m[1] || "attachment");
+      names.push(m[1].replace(/\\([\\[\]*_`~<>])/g, "$1") || "attachment");
     }
   }
   return names;

@@ -245,18 +245,29 @@ func (h *hub) syncInactive(now time.Time) (int64, error) {
 			}
 			continue
 		}
-		res, err := h.db.Exec(
+		tx, err := h.db.Begin()
+		if err != nil {
+			return marked, err
+		}
+		res, err := tx.Exec(
 			`UPDATE users SET inactive = 1 WHERE id = ? AND inactive = 0 AND last_login_at > 0 AND last_login_at <= ?`,
 			c.id, cutoff,
 		)
 		if err != nil {
+			tx.Rollback()
 			return marked, err
 		}
 		n, _ := res.RowsAffected()
 		if n > 0 {
-			_, _ = h.db.Exec(`DELETE FROM sessions WHERE user_id = ?`, c.id)
-			marked += n
+			if _, err := tx.Exec(`DELETE FROM sessions WHERE user_id = ?`, c.id); err != nil {
+				tx.Rollback()
+				return marked, err
+			}
 		}
+		if err := tx.Commit(); err != nil {
+			return marked, err
+		}
+		marked += n
 	}
 	return marked, nil
 }
