@@ -155,6 +155,9 @@ func migrate(db *sql.DB) {
 	db.Exec(`ALTER TABLE messages ADD COLUMN reply_to_id INTEGER`)
 	db.Exec(`ALTER TABLE messages ADD COLUMN thread_root_id INTEGER`)
 	db.Exec(`CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_root_id, id)`)
+	db.Exec(`CREATE INDEX IF NOT EXISTS idx_messages_replies ON messages(channel_id, thread_root_id, id) WHERE thread_root_id IS NOT NULL`)
+	db.Exec(`CREATE INDEX IF NOT EXISTS idx_messages_user ON messages(user_id, id)`)
+	migrateSearch(db)
 	db.Exec(`ALTER TABLE channels ADD COLUMN permanent INTEGER NOT NULL DEFAULT 0`)
 	db.Exec(`ALTER TABLE channels ADD COLUMN topic TEXT NOT NULL DEFAULT ''`)
 	db.Exec(`ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT ''`)
@@ -190,5 +193,50 @@ func migrate(db *sql.DB) {
 		); err != nil {
 			log.Fatalf("seed channels: %v", err)
 		}
+	}
+}
+
+func migrateSearch(db *sql.DB) {
+	var exists int
+	if err := db.QueryRow(
+		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'messages_fts'`,
+	).Scan(&exists); err != nil {
+		log.Fatalf("check messages_fts: %v", err)
+	}
+	stmts := []string{
+		`CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+			body,
+			content='messages',
+			content_rowid='id',
+			tokenize='unicode61'
+		)`,
+		`CREATE TRIGGER IF NOT EXISTS messages_fts_insert AFTER INSERT ON messages BEGIN
+			INSERT INTO messages_fts(rowid, body) VALUES (new.id, new.body);
+		END`,
+		`CREATE TRIGGER IF NOT EXISTS messages_fts_delete AFTER DELETE ON messages BEGIN
+			INSERT INTO messages_fts(messages_fts, rowid, body) VALUES ('delete', old.id, old.body);
+		END`,
+		`CREATE TRIGGER IF NOT EXISTS messages_fts_update AFTER UPDATE OF body ON messages BEGIN
+			INSERT INTO messages_fts(messages_fts, rowid, body) VALUES ('delete', old.id, old.body);
+			INSERT INTO messages_fts(rowid, body) VALUES (new.id, new.body);
+		END`,
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		log.Fatalf("migrate search begin: %v", err)
+	}
+	defer tx.Rollback()
+	for _, stmt := range stmts {
+		if _, err := tx.Exec(stmt); err != nil {
+			log.Fatalf("migrate search: %v", err)
+		}
+	}
+	if exists == 0 {
+		if _, err := tx.Exec(`INSERT INTO messages_fts(messages_fts) VALUES ('rebuild')`); err != nil {
+			log.Fatalf("rebuild messages_fts: %v", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		log.Fatalf("migrate search commit: %v", err)
 	}
 }

@@ -4,6 +4,7 @@ import {
   Bell,
   Hash,
   Menu,
+  MessageSquare,
   Users,
   MoreHorizontal,
   Pencil,
@@ -11,6 +12,7 @@ import {
   Pin,
   RotateCw,
   ScreenShare,
+  Search as SearchIcon,
   Settings as SettingsIcon,
   Trash2,
   Video,
@@ -43,7 +45,14 @@ import { EmojiContext } from "../lib/emoji";
 import { setFaviconBadge } from "../lib/favicon";
 import { groupMentions, mentionMuted, useMentions } from "../lib/mentions";
 import { usePresence } from "../lib/presence";
+import { useSearch } from "../lib/search";
 import { useSettings } from "../lib/settings";
+import {
+  loadThreadWidth,
+  saveThreadWidth,
+  useChannelThreads,
+  useThreads,
+} from "../lib/threads";
 import { useTheme } from "../lib/theme";
 import { toast } from "../lib/toast";
 import { canAutoReload, triggerReload } from "../lib/update";
@@ -55,22 +64,27 @@ import type {
   Message,
   MessagePage,
   Reaction,
+  SearchResult,
+  ThreadItem,
   ThreadResponse,
   User,
   UserSummary,
   VoiceOccupant,
 } from "../lib/types";
 import CallView from "../components/CallView";
+import ChannelThreadsPane from "../components/ChannelThreadsPane";
 import Composer from "../components/Composer";
 import MessageActions from "../components/MessageActions";
-import MessageList from "../components/MessageList";
+import MessageList, { type JumpTarget } from "../components/MessageList";
 import { hasMedia } from "../lib/media";
 import ScreenShareView from "../components/ScreenShare";
 import Sidebar from "../components/Sidebar";
 import ThreadPane from "../components/ThreadPane";
 import VoiceBar from "../components/VoiceBar";
 import MentionsView from "./Mentions";
+import SearchView from "./Search";
 import SettingsView from "./Settings";
+import ThreadsView from "./Threads";
 
 const voiceMessage = (state: VoiceState) => JSON.stringify({ type: "voice", ...state });
 const hiddenDmsKey = "irvc.hiddenDms";
@@ -152,10 +166,14 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
     channelId: number | null;
     messages: Message[];
     hasMore: boolean;
-  }>({ channelId: null, messages: [], hasMore: false });
+    hasNewer: boolean;
+    epoch: number;
+  }>({ channelId: null, messages: [], hasMore: false, hasNewer: false, epoch: 0 });
   const messages = selected && feed.channelId === selected.id ? feed.messages : [];
   const hasMore = selected && feed.channelId === selected.id ? feed.hasMore : false;
+  const hasNewer = selected && feed.channelId === selected.id ? feed.hasNewer : false;
   const [loadingOlder, setLoadingOlder] = useState(false);
+  const [loadingNewer, setLoadingNewer] = useState(false);
   const [unread, setUnread] = useState<Record<number, number>>({});
   const [collapsed, setCollapsed] = useState<Set<number>>(loadCollapsed);
   const [previewState, setPreviewState] = useState<Record<number, boolean>>(loadPreviewState);
@@ -164,6 +182,16 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
   const [threadReplyTo, setThreadReplyTo] = useState<Message | null>(null);
   const [highlightedId, setHighlightedId] = useState<number | null>(null);
   const highlightTimer = useRef<number | null>(null);
+  const [jumpTarget, setJumpTarget] = useState<JumpTarget | null>(null);
+  const [threadJumpTarget, setThreadJumpTarget] = useState<JumpTarget | null>(null);
+  const jumpSeq = useRef(0);
+  const pendingJump = useRef<{
+    channelId: number;
+    messageId: number;
+    threadRootId: number;
+    fullView?: boolean;
+    returnTo?: "threads" | "channel-threads" | null;
+  } | null>(null);
   const [active, setActive] = useState<{
     message: Message;
     anchor: HTMLElement;
@@ -171,9 +199,22 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
   } | null>(null);
   const [pins, setPins] = useState<Message[]>([]);
   const [showPins, setShowPins] = useState(false);
+  const [showChannelThreads, setShowChannelThreads] = useState(false);
   const [thread, setThread] = useState<ThreadResponse | null>(null);
+  const threadRef = useRef(thread);
+  threadRef.current = thread;
+  const threadReq = useRef(0);
+  const [threadFullView, setThreadFullView] = useState(false);
+  const [threadReturn, setThreadReturn] = useState<"threads" | "channel-threads" | null>(null);
+  const [threadWidth, setThreadWidth] = useState<number>(loadThreadWidth);
   const [voiceRooms, setVoiceRooms] = useState<Record<string, VoiceOccupant[]>>({});
-  const [view, setView] = useState<"channel" | "settings" | "mentions">("channel");
+  const [view, setView] = useState<"channel" | "settings" | "mentions" | "threads" | "search">(
+    "channel",
+  );
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const showChannelThreadsRef = useRef(showChannelThreads);
+  showChannelThreadsRef.current = showChannelThreads;
   const [openShare, setOpenShare] = useState<string | null>(null);
   const [ringing, setRinging] = useState<number | null>(null);
   const desktop = useRef(matchMedia("(min-width: 768px)").matches);
@@ -181,6 +222,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
   const selectedId = useRef<number | null>(null);
   const loaded = useRef<number | null>(null);
   const paging = useRef(false);
+  const pagingNewer = useRef(false);
   const rangRef = useRef<number | null>(null);
   const voiceState = useRef<VoiceState>({ channelId: 0, muted: false, deafened: false });
   const { settings, update } = useSettings();
@@ -195,6 +237,18 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
   const [confirmDelete] = useState(() => createConfirm<Channel>());
   const mentions = useMentions(selectedId);
   const readMentions = mentions.markRead;
+  const search = useSearch();
+  const threads = useThreads(view === "threads");
+  const channelThreads = useChannelThreads(
+    selected?.id ?? null,
+    view === "channel" && showChannelThreads && !thread,
+  );
+
+  const flashHighlight = useCallback((id: number) => {
+    setHighlightedId(id);
+    if (highlightTimer.current !== null) clearTimeout(highlightTimer.current);
+    highlightTimer.current = window.setTimeout(() => setHighlightedId(null), 1800);
+  }, []);
 
   useEffect(() => {
     fetchEmojis()
@@ -285,6 +339,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
         const same = loaded.current === id;
         loaded.current = id;
         setFeed((prev) => {
+          if (same && prev.channelId === id && prev.hasNewer) return prev;
           const prevMessages = prev.channelId === id ? prev.messages : [];
           const keptOlder =
             same &&
@@ -295,6 +350,8 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
             channelId: id,
             messages: mergeMessages(prevMessages, page.messages, same),
             hasMore: keptOlder ? prev.hasMore : page.hasMore,
+            hasNewer: false,
+            epoch: prev.epoch,
           };
         });
       })
@@ -330,6 +387,9 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
         mentions.refresh();
       } else if (ev.type === "channel_delete" && ev.channelId) {
         mentions.refresh();
+        search.removeChannel(ev.channelId);
+        if (threads.channelId === String(ev.channelId)) threads.setChannelId("all");
+        if (viewRef.current === "threads") threads.refresh();
         setChannels((cs) => cs.filter((c) => c.id !== ev.channelId));
         setUnread((u) => {
           const { [ev.channelId!]: _, ...rest } = u;
@@ -372,6 +432,21 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
       } else if (ev.message) {
         const msg = ev.message;
         const rootId = msg.threadRootId ?? 0;
+        const touchesThreads =
+          (ev.type === "message" && rootId > 0) ||
+          ev.type === "message_edit" ||
+          ev.type === "message_delete";
+        if (touchesThreads) {
+          if (viewRef.current === "threads") threads.refresh();
+          if (showChannelThreadsRef.current && msg.channelId === selectedId.current) {
+            channelThreads.refresh();
+          }
+        }
+        if (ev.type === "message_edit") {
+          search.updateMessage(msg);
+        } else if (ev.type === "message_delete") {
+          search.removeMessage(msg.id);
+        }
         if (ev.type === "message") {
           setTyping((t) => {
             const { [msg.username]: _, ...rest } = t[msg.channelId] ?? {};
@@ -391,7 +466,12 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
             }));
         }
         if (msg.channelId === selectedId.current) {
-          if (ev.type === "message") {
+          if (ev.type === "message_edit") {
+          search.updateMessage(msg);
+        } else if (ev.type === "message_delete") {
+          search.removeMessage(msg.id);
+        }
+        if (ev.type === "message") {
             if (rootId) {
               setFeed((prev) =>
                 prev.channelId !== msg.channelId
@@ -426,8 +506,15 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
             } else {
               setFeed((prev) => {
                 if (prev.channelId !== msg.channelId) {
-                  return { channelId: msg.channelId, messages: [msg], hasMore: false };
+                  return {
+                    channelId: msg.channelId,
+                    messages: [msg],
+                    hasMore: false,
+                    hasNewer: false,
+                    epoch: prev.epoch,
+                  };
                 }
+                if (prev.hasNewer) return prev;
                 return prev.messages.some((m) => m.id === msg.id)
                   ? prev
                   : { ...prev, messages: [...prev.messages, msg] };
@@ -497,7 +584,14 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
               );
               setPins((prev) => prev.filter((m) => m.id !== deletedId).map(markDeletedReply));
               setReplyTo((r) => (r?.id === deletedId ? null : r));
-              setThread((t) => (t && t.root.id === deletedId ? null : t));
+              setThread((t) => {
+                if (t && t.root.id === deletedId) {
+                  setThreadFullView(false);
+                  setThreadReturn(null);
+                  return null;
+                }
+                return t;
+              });
               setThreadReplyTo((r) => (r?.id === deletedId ? null : r));
             }
           }
@@ -510,6 +604,19 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
       if (!reconnected) return;
       syncChannels(channels.length === 0);
       if (isChat(selected)) syncChannel(selected.id);
+      if (viewRef.current === "threads") threads.refresh();
+      if (showChannelThreadsRef.current) channelThreads.refresh();
+      const openRoot = threadRef.current?.root;
+      if (openRoot && selectedId.current === openRoot.channelId) {
+        const req = ++threadReq.current;
+        api<ThreadResponse>(`/messages/${openRoot.id}/thread`)
+          .then((data) => {
+            if (threadReq.current === req && selectedId.current === openRoot.channelId) {
+              setThread(data);
+            }
+          })
+          .catch(() => {});
+      }
     },
   );
 
@@ -623,7 +730,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
   threadReplyRef.current = threadReplyTo;
 
   useEffect(() => {
-    if (!thread) return;
+    if (!thread && !showChannelThreads) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || e.isComposing) return;
       if (activeRef.current || editingRef.current) return;
@@ -631,20 +738,33 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
         setThreadReplyTo(null);
         return;
       }
-      setThread(null);
-      setThreadReplyTo(null);
+      if (thread) {
+        threadReq.current++;
+        setActive(null);
+        setThread(null);
+        setThreadReplyTo(null);
+        setThreadJumpTarget(null);
+        setThreadFullView(false);
+        setThreadReturn(null);
+        return;
+      }
+      setShowChannelThreads(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [thread]);
+  }, [thread, showChannelThreads]);
 
   useEffect(() => {
     selectedId.current = selected?.id ?? null;
+    threadReq.current++;
     setEditing(null);
     setReplyTo(null);
     setThreadReplyTo(null);
     setActive(null);
     setThread(null);
+    setThreadFullView(false);
+    setThreadReturn(null);
+    setShowChannelThreads(false);
   }, [selected]);
 
   useEffect(() => {
@@ -671,16 +791,82 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
     setPins([]);
     setShowPins(false);
     if (!isChat(selected)) {
-      setFeed({ channelId: null, messages: [], hasMore: false });
+      setFeed((prev) => ({
+        channelId: null,
+        messages: [],
+        hasMore: false,
+        hasNewer: false,
+        epoch: prev.epoch,
+      }));
+      setJumpTarget(null);
+      setThreadJumpTarget(null);
       return;
     }
     const id = selected.id;
     loaded.current = null;
     paging.current = false;
-    setFeed({ channelId: id, messages: [], hasMore: false });
+    pagingNewer.current = false;
+    setFeed((prev) => ({
+      channelId: id,
+      messages: [],
+      hasMore: false,
+      hasNewer: false,
+      epoch: prev.epoch,
+    }));
     setLoadingOlder(false);
+    setLoadingNewer(false);
+
+    const jump = pendingJump.current?.channelId === id ? pendingJump.current : null;
+    if (jump) {
+      pendingJump.current = null;
+      const channelTarget = jump.threadRootId || jump.messageId;
+      const seq = ++jumpSeq.current;
+      setJumpTarget({ id: channelTarget, seq });
+      setThreadJumpTarget(null);
+      api<MessagePage>(`/channels/${id}/messages?around=${channelTarget}`)
+        .then((page) => {
+          if (selectedId.current !== id) return;
+          loaded.current = id;
+          setFeed((prev) => ({
+            channelId: id,
+            messages: page.messages,
+            hasMore: page.hasMore,
+            hasNewer: Boolean(page.hasNewer),
+            epoch: prev.epoch,
+          }));
+          if (!jump.threadRootId) flashHighlight(jump.messageId);
+        })
+        .catch(() => {});
+      api<Message[]>(`/channels/${id}/pins`)
+        .then((p) => {
+          if (selectedId.current === id) setPins(p);
+        })
+        .catch(() => {});
+      if (jump.threadRootId > 0) {
+        const req = ++threadReq.current;
+        api<ThreadResponse>(`/messages/${jump.threadRootId}/thread`)
+          .then((data) => {
+            if (threadReq.current !== req || selectedId.current !== id) return;
+            setThread(data);
+            setThreadFullView(Boolean(jump.fullView));
+            setThreadReturn(jump.returnTo ?? null);
+            if (jump.messageId !== jump.threadRootId) {
+              const tSeq = ++jumpSeq.current;
+              setThreadJumpTarget({ id: jump.messageId, seq: tSeq });
+              flashHighlight(jump.messageId);
+            } else {
+              flashHighlight(jump.threadRootId);
+            }
+          })
+          .catch((e: Error) => toast(e.message));
+      }
+      return;
+    }
+
+    setJumpTarget(null);
+    setThreadJumpTarget(null);
     syncChannel(id);
-  }, [selected, syncChannel]);
+  }, [selected, syncChannel, flashHighlight]);
 
   async function loadOlder() {
     const id = selected?.id;
@@ -710,6 +896,55 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
     }
   }
 
+  async function loadNewer() {
+    const id = selected?.id;
+    const after = messages[messages.length - 1]?.id;
+    if (
+      id === undefined ||
+      after === undefined ||
+      loaded.current !== id ||
+      pagingNewer.current ||
+      !hasNewer
+    )
+      return;
+    pagingNewer.current = true;
+    setLoadingNewer(true);
+    try {
+      const page = await api<MessagePage>(`/channels/${id}/messages?after=${after}`);
+      if (selectedId.current !== id) return;
+      setFeed((prev) =>
+        prev.channelId !== id
+          ? prev
+          : {
+              ...prev,
+              messages: [...prev.messages, ...page.messages],
+              hasNewer: Boolean(page.hasNewer),
+            },
+      );
+    } catch {
+    } finally {
+      pagingNewer.current = false;
+      if (selectedId.current === id) setLoadingNewer(false);
+    }
+  }
+
+  function jumpToLatest() {
+    if (!isChat(selected)) return;
+    const id = selected.id;
+    loaded.current = null;
+    paging.current = false;
+    pagingNewer.current = false;
+    setJumpTarget(null);
+    setFeed((prev) => ({
+      channelId: id,
+      messages: [],
+      hasMore: false,
+      hasNewer: false,
+      epoch: prev.epoch + 1,
+    }));
+    syncChannel(id);
+  }
+
   useEffect(() => {
     if (isChat(selected)) markRead(selected.id);
   }, [selected, markRead]);
@@ -720,6 +955,8 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
   }
 
   function open(c: Channel) {
+    if (selected?.id === c.id && threadFullView) setThreadFullView(false);
+    setShowChannelThreads(false);
     setSelected(c);
     if (c.type === "dm") setHiddenDms((ids) => ids.filter((id) => id !== c.id));
     setView("channel");
@@ -730,6 +967,52 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
   function openMentions() {
     setSelected(null);
     setView("mentions");
+    setOpenShare(null);
+    if (!desktop.current) setSidebarOpen(false);
+  }
+
+  function openThreads() {
+    setSelected(null);
+    setView("threads");
+    setOpenShare(null);
+    if (!desktop.current) setSidebarOpen(false);
+  }
+
+  function openSearch() {
+    setSelected(null);
+    setView("search");
+    setOpenShare(null);
+    if (!desktop.current) setSidebarOpen(false);
+  }
+
+  function openThreadItem(item: ThreadItem, fullView = false) {
+    const ch = channels.find((x) => x.id === item.channel.id) ?? item.channel;
+    setChannels((cs) => upsert(cs, ch));
+    if (ch.type === "dm") setHiddenDms((ids) => ids.filter((id) => id !== ch.id));
+    pendingJump.current = {
+      channelId: ch.id,
+      messageId: item.message.id,
+      threadRootId: item.message.id,
+      fullView,
+      returnTo: "threads",
+    };
+    setSelected(ch);
+    setView("channel");
+    setOpenShare(null);
+    if (!desktop.current) setSidebarOpen(false);
+  }
+
+  function openSearchResult(result: SearchResult) {
+    const ch = channels.find((x) => x.id === result.channel.id) ?? result.channel;
+    setChannels((cs) => upsert(cs, ch));
+    if (ch.type === "dm") setHiddenDms((ids) => ids.filter((id) => id !== ch.id));
+    pendingJump.current = {
+      channelId: ch.id,
+      messageId: result.message.id,
+      threadRootId: result.message.threadRootId ?? 0,
+    };
+    setSelected(ch);
+    setView("channel");
     setOpenShare(null);
     if (!desktop.current) setSidebarOpen(false);
   }
@@ -848,18 +1131,25 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
   }
 
   function jumpToMessage(id: number, inThread = false) {
-    const scope = inThread
-      ? document.querySelector<HTMLElement>('aside[aria-label="thread"]')
-      : document;
-    const el = scope?.querySelector<HTMLElement>(`[data-msg-id="${id}"]`);
-    if (!el) {
+    if (inThread) {
+      if (thread?.root.id === id) {
+        flashHighlight(id);
+        return;
+      }
+      if (!thread?.replies.some((m) => m.id === id)) {
+        toast("older message not loaded");
+        return;
+      }
+      setThreadJumpTarget({ id, seq: ++jumpSeq.current, smooth: true });
+      flashHighlight(id);
+      return;
+    }
+    if (!messages.some((m) => m.id === id)) {
       toast("older message not loaded");
       return;
     }
-    el.scrollIntoView({ behavior: "smooth", block: "center" });
-    setHighlightedId(id);
-    if (highlightTimer.current !== null) clearTimeout(highlightTimer.current);
-    highlightTimer.current = window.setTimeout(() => setHighlightedId(null), 1200);
+    setJumpTarget({ id, seq: ++jumpSeq.current, smooth: true });
+    flashHighlight(id);
   }
 
   function startReply(m: Message, pane: boolean) {
@@ -868,15 +1158,65 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
     setActive(null);
   }
 
+  function closeThread() {
+    threadReq.current++;
+    setActive(null);
+    setThread(null);
+    setThreadReplyTo(null);
+    setThreadJumpTarget(null);
+    setThreadFullView(false);
+    setThreadReturn(null);
+  }
+
+  function returnFromThread() {
+    if (threadReturn === "threads") {
+      closeThread();
+      openThreads();
+    } else if (threadReturn === "channel-threads") {
+      closeThread();
+      setShowChannelThreads(true);
+    }
+  }
+
   async function openThread(m: Message) {
+    const req = ++threadReq.current;
     setActive(null);
     setShowPins(false);
+    setShowChannelThreads(false);
     setThreadReplyTo(null);
+    setThreadJumpTarget(null);
     try {
       const data = await api<ThreadResponse>(`/messages/${m.id}/thread`);
-      if (selectedId.current === m.channelId) setThread(data);
+      if (threadReq.current === req && selectedId.current === m.channelId) {
+        setThread(data);
+        setThreadFullView(false);
+        setThreadReturn(null);
+      }
     } catch (e) {
-      toast(e instanceof Error ? e.message : "could not open thread");
+      if (threadReq.current === req) {
+        toast(e instanceof Error ? e.message : "could not open thread");
+      }
+    }
+  }
+
+  async function openChannelThread(item: ThreadItem, fullView = false) {
+    const req = ++threadReq.current;
+    setActive(null);
+    setShowPins(false);
+    setShowChannelThreads(false);
+    setThreadReplyTo(null);
+    setThreadJumpTarget(null);
+    try {
+      const data = await api<ThreadResponse>(`/messages/${item.message.id}/thread`);
+      if (threadReq.current === req && selectedId.current === item.message.channelId) {
+        setThread(data);
+        setThreadFullView(fullView);
+        setThreadReturn("channel-threads");
+      }
+    } catch (e) {
+      if (threadReq.current === req) {
+        toast(e instanceof Error ? e.message : "could not open thread");
+      }
     }
   }
 
@@ -995,8 +1335,12 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
             selected={selected}
             mentions={unreadMentions}
             mentionsOpen={view === "mentions"}
+            threadsOpen={view === "threads"}
+            searchOpen={view === "search"}
             mutedMentions={settings.mutedMentions}
             onOpenMentions={openMentions}
+            onOpenThreads={openThreads}
+            onOpenSearch={openSearch}
             onToggleMute={toggleMute}
             users={users}
             online={online}
@@ -1048,6 +1392,16 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
                 <Bell size={16} className="text-faint" />
                 <span className="truncate text-sm font-medium">mentions</span>
               </>
+            ) : view === "threads" ? (
+              <>
+                <MessageSquare size={16} className="text-faint" />
+                <span className="truncate text-sm font-medium">threads</span>
+              </>
+            ) : view === "search" ? (
+              <>
+                <SearchIcon size={16} className="text-faint" />
+                <span className="truncate text-sm font-medium">search</span>
+              </>
             ) : showingShare && share ? (
               <>
                 <ScreenShare size={16} className="text-faint" />
@@ -1073,7 +1427,9 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
                   ) : (
                     <Hash size={16} className="shrink-0 text-faint" />
                   ))}
-                <span className="max-w-[50%] shrink-0 truncate text-sm font-medium">{shown?.name}</span>
+                <span className="max-w-[50%] shrink-0 truncate text-sm font-medium">
+                  {shown?.name}
+                </span>
                 {shown && (shown.type === "text" || shown.type === "group") && shown.topic && (
                   <>
                     <span className="h-3.5 w-px shrink-0 bg-line" aria-hidden="true" />
@@ -1092,6 +1448,23 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
                   {shown && (shown.type === "text" || shown.type === "group") && !shown.topic && (
                     <TopicEditor channel={shown} onSave={(t) => saveTopic(shown.id, t)} />
                   )}
+                  {isChat(selected) && shown && (
+                    <IconButton
+                      label={showChannelThreads ? "hide channel threads" : "show channel threads"}
+                      variant={showChannelThreads ? "secondary" : "ghost"}
+                      size="sm"
+                      onClick={() => {
+                        const next = !showChannelThreads;
+                        setShowChannelThreads(next);
+                        if (next) {
+                          setShowPins(false);
+                          closeThread();
+                        }
+                      }}
+                    >
+                      <MessageSquare />
+                    </IconButton>
+                  )}
                   {pins.length > 0 && (
                     <IconButton
                       label={showPins ? "hide pinned messages" : "show pinned messages"}
@@ -1099,7 +1472,8 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
                       size="sm"
                       onClick={() => {
                         setShowPins((v) => !v);
-                        setThread(null);
+                        setShowChannelThreads(false);
+                        closeThread();
                       }}
                     >
                       <Pin />
@@ -1148,7 +1522,11 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
                 size="sm"
                 className={cn(
                   "shrink-0 border-accent text-accent",
-                  (view === "settings" || view === "mentions") && "ml-auto",
+                  (view === "settings" ||
+                    view === "mentions" ||
+                    view === "threads" ||
+                    view === "search") &&
+                    "ml-auto",
                 )}
                 onClick={() => triggerReload(pendingBuild)}
               >
@@ -1159,7 +1537,12 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
               <span
                 className={cn(
                   "shrink-0 pr-1 text-xs text-faint",
-                  (view === "settings" || view === "mentions") && !pendingBuild && "ml-auto",
+                  (view === "settings" ||
+                    view === "mentions" ||
+                    view === "threads" ||
+                    view === "search") &&
+                    !pendingBuild &&
+                    "ml-auto",
                 )}
               >
                 reconnecting…
@@ -1188,11 +1571,53 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
               onLoadOlder={mentions.loadOlder}
               onOpen={(c) => open(channels.find((x) => x.id === c.id) ?? c)}
             />
+          ) : view === "threads" ? (
+            <ThreadsView
+              channelId={threads.channelId}
+              onChannelChange={threads.setChannelId}
+              threads={threads.threads}
+              hasMore={threads.hasMore}
+              loading={threads.loading}
+              loadingMore={threads.loadingMore}
+              channels={channels}
+              collapsed={collapsed}
+              onToggleImages={toggleImages}
+              onLoadOlder={threads.loadOlder}
+              onOpen={openThreadItem}
+            />
+          ) : view === "search" ? (
+            <SearchView
+              query={search.query}
+              onQueryChange={search.setQuery}
+              channelId={search.channelId}
+              onChannelChange={search.setChannelId}
+              author={search.author}
+              onAuthorChange={search.setAuthor}
+              results={search.results}
+              hasMore={search.hasMore}
+              loading={search.loading}
+              loadingMore={search.loadingMore}
+              searched={search.searched}
+              hasFilter={search.hasFilter}
+              channels={channels}
+              users={users}
+              collapsed={collapsed}
+              onToggleImages={toggleImages}
+              onSubmit={search.submit}
+              onClear={search.clear}
+              onLoadOlder={search.loadOlder}
+              onOpen={openSearchResult}
+            />
           ) : showingShare && share ? (
             <ScreenShareView track={share.track} />
           ) : isChat(selected) && shown ? (
             <div className="relative flex min-h-0 flex-1">
-              <div className="flex min-w-0 flex-1 flex-col">
+              <div
+                className={cn(
+                  "flex min-w-0 flex-1 flex-col",
+                  thread && threadFullView && "hidden",
+                )}
+              >
                 {inCall && <CallView voice={voice} className="flex-[3]" />}
                 <div
                   className={cn(
@@ -1201,10 +1626,12 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
                   )}
                 >
                   <MessageList
-                    key={selected.id}
+                    key={`${selected.id}-${feed.epoch}`}
                     messages={messages}
                     hasMore={hasMore}
                     loadingOlder={loadingOlder}
+                    hasNewer={hasNewer}
+                    loadingNewer={loadingNewer}
                     username={user.username}
                     mutedMentions={groupMentions.filter((kind) =>
                       mentionMuted(settings, selected.id, kind),
@@ -1217,16 +1644,25 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
                     editing={editing?.pane ? null : editing}
                     activeId={active?.message.id ?? null}
                     highlightedId={highlightedId}
+                    jumpTarget={jumpTarget}
                     onSelect={(m, anchor) => openActions(m, anchor, false)}
                     onReact={react}
                     onJumpTo={(id) => jumpToMessage(id, false)}
                     onOpenThread={openThread}
                     onLoadOlder={loadOlder}
+                    onLoadNewer={loadNewer}
                     onToggleImages={toggleImages}
                     onEditBody={(body) => setEditing((e) => (e ? { ...e, body } : e))}
                     onCancelEdit={() => setEditing(null)}
                     onSaveEdit={saveEdit}
                   />
+                  {hasNewer && (
+                    <div className="flex justify-center border-t border-line bg-surface/80 px-3 py-1">
+                      <Button variant="ghost" size="sm" onClick={jumpToLatest}>
+                        jump to latest
+                      </Button>
+                    </div>
+                  )}
                   <div
                     className="h-5 shrink-0 truncate px-3 text-xs text-faint md:px-4"
                     aria-live="polite"
@@ -1234,24 +1670,6 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
                     {settings.typingIndicator &&
                       typingLabel(Object.keys(typing[selected.id] ?? {}).sort())}
                   </div>
-                  {active && !editing && (
-                    <MessageActions
-                      message={active.message}
-                      anchor={active.anchor}
-                      own={active.message.username === user.username}
-                      pinned={pins.some((p) => p.id === active.message.id)}
-                      onReact={(r) => react(active.message, r)}
-                      onReply={() => startReply(active.message, active.pane)}
-                      onThread={
-                        !active.message.threadRootId ? () => openThread(active.message) : undefined
-                      }
-                      onPin={() => togglePin(active.message)}
-                      onEdit={() => startEdit(active.message, active.pane)}
-                      onDelete={() => deleteMessage(active.message)}
-                      onRemovePreview={() => removePreview(active.message)}
-                      onClose={() => setActive(null)}
-                    />
-                  )}
                   <Composer
                     channel={shown}
                     users={users}
@@ -1261,9 +1679,28 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
                     onTyping={sendTyping}
                     onCollapse={collapseAll}
                     onBusyChange={setMainBusy}
+                    onSent={hasNewer ? jumpToLatest : undefined}
                   />
                 </div>
               </div>
+              {active && !editing && (
+                <MessageActions
+                  message={active.message}
+                  anchor={active.anchor}
+                  own={active.message.username === user.username}
+                  pinned={pins.some((p) => p.id === active.message.id)}
+                  onReact={(r) => react(active.message, r)}
+                  onReply={() => startReply(active.message, active.pane)}
+                  onThread={
+                    !active.message.threadRootId ? () => openThread(active.message) : undefined
+                  }
+                  onPin={() => togglePin(active.message)}
+                  onEdit={() => startEdit(active.message, active.pane)}
+                  onDelete={() => deleteMessage(active.message)}
+                  onRemovePreview={() => removePreview(active.message)}
+                  onClose={() => setActive(null)}
+                />
+              )}
               {thread && (
                 <ThreadPane
                   channel={shown}
@@ -1281,6 +1718,22 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
                   replyTo={threadReplyTo}
                   activeId={active?.message.id ?? null}
                   highlightedId={highlightedId}
+                  jumpTarget={threadJumpTarget}
+                  fullView={threadFullView}
+                  width={threadWidth}
+                  onWidthChange={setThreadWidth}
+                  onWidthCommit={(w) => {
+                    setThreadWidth(w);
+                    saveThreadWidth(w);
+                  }}
+                  onToggleFullView={() => {
+                    setActive(null);
+                    setThreadFullView((v) => !v);
+                  }}
+                  onBack={threadReturn ? returnFromThread : undefined}
+                  backLabel={
+                    threadReturn === "threads" ? "back to all threads" : "back to channel threads"
+                  }
                   onSelect={(m, anchor) => openActions(m, anchor, true)}
                   onReact={react}
                   onJumpTo={(id) => jumpToMessage(id, true)}
@@ -1295,10 +1748,26 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
                   onCollapse={collapseAll}
                   onTyping={sendTyping}
                   onBusyChange={setThreadBusy}
-                  onClose={() => {
-                    setThread(null);
-                    setThreadReplyTo(null);
+                  onClose={closeThread}
+                />
+              )}
+              {!thread && showChannelThreads && (
+                <ChannelThreadsPane
+                  threads={channelThreads.threads}
+                  hasMore={channelThreads.hasMore}
+                  loading={channelThreads.loading}
+                  loadingMore={channelThreads.loadingMore}
+                  collapsed={collapsed}
+                  width={threadWidth}
+                  onWidthChange={setThreadWidth}
+                  onWidthCommit={(w) => {
+                    setThreadWidth(w);
+                    saveThreadWidth(w);
                   }}
+                  onToggleImages={toggleImages}
+                  onLoadOlder={channelThreads.loadOlder}
+                  onOpen={openChannelThread}
+                  onClose={() => setShowChannelThreads(false)}
                 />
               )}
               {showPins && pins.length > 0 && (
