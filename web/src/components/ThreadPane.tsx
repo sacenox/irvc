@@ -20,7 +20,7 @@ import { Time } from "../lib/time";
 import type { Channel, GroupMention, Message, Reaction, UserSummary } from "../lib/types";
 import Composer from "./Composer";
 import Markdown from "./Markdown";
-import MessageList from "./MessageList";
+import MessageList, { type JumpTarget } from "./MessageList";
 
 export function ThreadResizeHandle({
   width,
@@ -198,7 +198,7 @@ export default function ThreadPane({
   replyTo: Message | null;
   activeId: number | null;
   highlightedId: number | null;
-  jumpTarget?: { id: number; seq: number } | null;
+  jumpTarget?: JumpTarget | null;
   fullView: boolean;
   width: number;
   onWidthChange: (width: number) => void;
