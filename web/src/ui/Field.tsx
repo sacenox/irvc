@@ -57,12 +57,14 @@ export function Select({
   options,
   className,
   placeholder,
+  ariaLabel,
 }: {
   value: string;
   onChange: (value: string) => void;
   options: { value: string; label: string }[];
   className?: string;
   placeholder?: string;
+  ariaLabel?: string;
 }) {
   return (
     <SdkSelect
@@ -74,6 +76,7 @@ export function Select({
       placeholder={placeholder}
     >
       <SelectTrigger
+        aria-label={ariaLabel}
         className={cn(
           "input input-md flex items-center justify-between gap-2 text-left data-open:border-accent",
           className,

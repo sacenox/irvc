@@ -423,37 +423,74 @@ func (s *Server) handleMessages(c *gin.Context) {
 	if !s.checkTextOrDM(c, channelID, user.ID) {
 		return
 	}
+	if around, _ := strconv.ParseInt(c.Query("around"), 10, 64); around > 0 {
+		half := messagePage / 2
+		older, hasMore, err := s.queryChannelMessages(channelID, `m.id <= ?`, around, `DESC`, half)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+			return
+		}
+		slices.Reverse(older)
+		newer, hasNewer, err := s.queryChannelMessages(channelID, `m.id > ?`, around, `ASC`, half)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+			return
+		}
+		messages := append(older, newer...)
+		s.attachReactions(messages)
+		s.attachReplyRefs(messages)
+		s.attachThreadSummaries(messages)
+		c.JSON(http.StatusOK, gin.H{"messages": messages, "hasMore": hasMore, "hasNewer": hasNewer})
+		return
+	}
+	if after, _ := strconv.ParseInt(c.Query("after"), 10, 64); after > 0 {
+		messages, hasNewer, err := s.queryChannelMessages(channelID, `m.id > ?`, after, `ASC`, messagePage)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+			return
+		}
+		s.attachReactions(messages)
+		s.attachReplyRefs(messages)
+		s.attachThreadSummaries(messages)
+		c.JSON(http.StatusOK, gin.H{"messages": messages, "hasMore": false, "hasNewer": hasNewer})
+		return
+	}
 	before, _ := strconv.ParseInt(c.Query("before"), 10, 64)
 	if before <= 0 {
 		before = math.MaxInt64
 	}
-	rows, err := s.db.Query(
-		messageSelect+`
-		 FROM messages m JOIN users u ON u.id = m.user_id
-		 WHERE m.channel_id = ? AND m.thread_root_id IS NULL AND m.id < ? ORDER BY m.id DESC LIMIT ?`,
-		channelID, before, messagePage+1,
-	)
+	messages, hasMore, err := s.queryChannelMessages(channelID, `m.id < ?`, before, `DESC`, messagePage)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
 	}
-	defer rows.Close()
-	messages, err := scanMessages(rows)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
-		return
-	}
-	hasMore := len(messages) > messagePage
-	if hasMore {
-		messages = messages[:messagePage]
-	}
-	for i, j := 0, len(messages)-1; i < j; i, j = i+1, j-1 {
-		messages[i], messages[j] = messages[j], messages[i]
-	}
+	slices.Reverse(messages)
 	s.attachReactions(messages)
 	s.attachReplyRefs(messages)
 	s.attachThreadSummaries(messages)
 	c.JSON(http.StatusOK, gin.H{"messages": messages, "hasMore": hasMore})
+}
+
+func (s *Server) queryChannelMessages(channelID int64, cmp string, cursor int64, order string, limit int) ([]Message, bool, error) {
+	rows, err := s.db.Query(
+		messageSelect+`
+		 FROM messages m JOIN users u ON u.id = m.user_id
+		 WHERE m.channel_id = ? AND m.thread_root_id IS NULL AND `+cmp+` ORDER BY m.id `+order+` LIMIT ?`,
+		channelID, cursor, limit+1,
+	)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	messages, err := scanMessages(rows)
+	if err != nil {
+		return nil, false, err
+	}
+	more := len(messages) > limit
+	if more {
+		messages = messages[:limit]
+	}
+	return messages, more, nil
 }
 
 func (s *Server) handlePins(c *gin.Context) {

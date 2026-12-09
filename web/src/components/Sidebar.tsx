@@ -9,6 +9,7 @@ import {
   LogOut,
   MoreHorizontal,
   Plus,
+  Search,
   Settings as SettingsIcon,
   Trash2,
   UserPlus,
@@ -48,8 +49,10 @@ interface Props {
   selected: Channel | null;
   mentions: number;
   mentionsOpen: boolean;
+  searchOpen: boolean;
   mutedMentions: Record<GroupMention, number[]>;
   onOpenMentions: () => void;
+  onOpenSearch: () => void;
   onToggleMute: (c: Channel, kind: GroupMention) => void;
   users: UserSummary[];
   online: Set<string>;
@@ -81,8 +84,10 @@ export default function Sidebar({
   selected,
   mentions,
   mentionsOpen,
+  searchOpen,
   mutedMentions,
   onOpenMentions,
+  onOpenSearch,
   onToggleMute,
   users,
   online,
@@ -122,13 +127,21 @@ export default function Sidebar({
       </div>
 
       <nav className="flex-1 space-y-5 overflow-y-auto px-2 pb-2">
-        <ChannelRow
-          icon={<Bell size={14} />}
-          name="mentions"
-          badge={mentions}
-          active={mentionsOpen}
-          onSelect={onOpenMentions}
-        />
+        <div className="space-y-0.5">
+          <ChannelRow
+            icon={<Bell size={14} />}
+            name="mentions"
+            badge={mentions}
+            active={mentionsOpen}
+            onSelect={onOpenMentions}
+          />
+          <ChannelRow
+            icon={<Search size={14} />}
+            name="search"
+            active={searchOpen}
+            onSelect={onOpenSearch}
+          />
+        </div>
 
         <Group label="Text" onAdd={trusted ? () => setCreating("text") : undefined}>
           {texts.map((c) => (
@@ -443,7 +456,11 @@ function UserList({
           <button
             type="button"
             onClick={() => onSelectUser(u)}
-            className={cn("row w-full", u.status && "items-start py-1.5", !online.has(u.username) && "text-faint")}
+            className={cn(
+              "row w-full",
+              u.status && "items-start py-1.5",
+              !online.has(u.username) && "text-faint",
+            )}
           >
             <Dot on={online.has(u.username)} className={u.status ? "mt-1.5" : undefined} />
             <span className="min-w-0 flex-1">

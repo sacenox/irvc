@@ -22,6 +22,7 @@ export default function ThreadPane({
   replyTo,
   activeId,
   highlightedId,
+  jumpTarget,
   onSelect,
   onReact,
   onJumpTo,
@@ -51,6 +52,7 @@ export default function ThreadPane({
   replyTo: Message | null;
   activeId: number | null;
   highlightedId: number | null;
+  jumpTarget?: { id: number; seq: number } | null;
   onSelect: (msg: Message, anchor: HTMLElement) => void;
   onReact?: (msg: Message, reaction: Reaction) => void;
   onJumpTo: (id: number) => void;
@@ -127,6 +129,7 @@ export default function ThreadPane({
           editing={editing}
           activeId={activeId}
           highlightedId={highlightedId}
+          jumpTarget={jumpTarget}
           onSelect={onSelect}
           onReact={onReact}
           onJumpTo={onJumpTo}
