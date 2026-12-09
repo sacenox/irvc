@@ -1,13 +1,39 @@
-import { Component, createContext, useContext, type ReactNode } from "react";
+import { Component, createContext, isValidElement, useContext, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, Download, File } from "lucide-react";
 import { replaceShortcodes, useEmojis } from "../lib/emoji";
-import { attachmentNames, isVideo } from "../lib/media";
+import { attachmentNames, isUploadedFile, isVideo } from "../lib/media";
 import ImageLightbox from "./ImageLightbox";
 
 const Collapsed = createContext(false);
+
+function fileNameFromUrl(url: string) {
+  const clean = url.split(/[?#]/, 1)[0];
+  return clean.slice(clean.lastIndexOf("/") + 1) || "file";
+}
+
+function textFromChildren(children: ReactNode): string {
+  if (typeof children === "string" || typeof children === "number") return String(children);
+  if (Array.isArray(children)) return children.map(textFromChildren).join("");
+  if (isValidElement<{ children?: ReactNode }>(children)) {
+    return textFromChildren(children.props.children);
+  }
+  return "";
+}
+
+function FileAttachment({ href, label }: { href: string; label?: string }) {
+  const name = label?.trim() || fileNameFromUrl(href);
+  const downloadName = name.replace(/[/\\]+/g, "_");
+  return (
+    <a href={href} download={downloadName} title={name} className="file-attachment">
+      <File className="size-3.5 shrink-0 text-muted" aria-hidden="true" />
+      <span className="min-w-0 truncate">{name}</span>
+      <Download className="size-3.5 shrink-0 text-faint" aria-hidden="true" />
+    </a>
+  );
+}
 
 function Media({ src, alt }: { src?: string; alt?: string }) {
   const collapsed = useContext(Collapsed);
@@ -23,6 +49,9 @@ function Media({ src, alt }: { src?: string; alt?: string }) {
       />
     );
   }
+  if (isUploadedFile(src)) {
+    return <FileAttachment href={src} label={alt} />;
+  }
   if (collapsed) return null;
   if (isVideo(src)) {
     return (
@@ -35,11 +64,16 @@ function Media({ src, alt }: { src?: string; alt?: string }) {
 }
 
 const components = {
-  a: ({ href, children }: { href?: string; children?: ReactNode }) => (
-    <a href={href} target="_blank" rel="noopener noreferrer">
-      {children}
-    </a>
-  ),
+  a: ({ href, children }: { href?: string; children?: ReactNode }) => {
+    if (href && isUploadedFile(href)) {
+      return <FileAttachment href={href} label={textFromChildren(children)} />;
+    }
+    return (
+      <a href={href} target="_blank" rel="noopener noreferrer">
+        {children}
+      </a>
+    );
+  },
   table: ({ children }: { children?: ReactNode }) => (
     <div className="md-table">
       <table>{children}</table>
