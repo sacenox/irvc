@@ -8,7 +8,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
-import { CornerDownRight, Film, ImagePlus, SendHorizontal, Smile, Upload, X } from "lucide-react";
+import { CornerDownRight, Film, Paperclip, SendHorizontal, Smile, Upload, X } from "lucide-react";
 import { cn } from "cn";
 import { Textarea as SdkTextarea } from "@ui-sdk/react/textarea";
 import {
@@ -25,6 +25,7 @@ import {
 import { Button, IconButton, Popover, PopoverContent, PopoverTrigger } from "@/ui";
 import { api, gifs, upload } from "../lib/api";
 import { standardEmojis, useEmojis, type EmojiItem } from "../lib/emoji";
+import { uploadMarkdown } from "../lib/media";
 import { groupMentions } from "../lib/mentions";
 import { userColor } from "../lib/scheme";
 import { toast } from "../lib/toast";
@@ -188,27 +189,21 @@ export default function Composer({
     });
   }
 
-  const media = (f: File) =>
-    f.type.startsWith("image/") ||
-    f.type.startsWith("video/") ||
-    /\.(png|jpe?g|gif|webp|mp4|webm)$/i.test(f.name);
-
   async function attach(files: File[]) {
-    const targets = files.filter(media);
-    if (targets.length === 0) return;
+    if (files.length === 0) return;
     const run = ++uploadRun.current;
     const failed: string[] = [];
     try {
-      for (let i = 0; i < targets.length; i++) {
-        const f = targets[i];
-        setUploadState({ filename: f.name, index: i + 1, total: targets.length, percent: 0 });
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i];
+        setUploadState({ filename: f.name, index: i + 1, total: files.length, percent: 0 });
         try {
           const { url } = await upload(f, (percent) => {
             if (uploadRun.current === run) {
-              setUploadState({ filename: f.name, index: i + 1, total: targets.length, percent });
+              setUploadState({ filename: f.name, index: i + 1, total: files.length, percent });
             }
           });
-          insert(`![${f.name}](${url})\n`);
+          insert(`${uploadMarkdown(f.name, url)}\n`);
         } catch (e) {
           failed.push(e instanceof Error ? e.message : "could not upload");
         }
@@ -306,7 +301,7 @@ export default function Composer({
   }
 
   function onPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
-    const files = [...e.clipboardData.files].filter(media);
+    const files = [...e.clipboardData.files];
     if (files.length === 0) return;
     e.preventDefault();
     attach(files);
@@ -514,7 +509,6 @@ export default function Composer({
           <input
             ref={file}
             type="file"
-            accept="image/*,video/*"
             multiple
             hidden
             onChange={(e) => {
@@ -523,12 +517,12 @@ export default function Composer({
             }}
           />
           <IconButton
-            label="attach media"
+            label="attach file"
             size="sm"
             onClick={() => file.current?.click()}
             className="mb-0.5"
           >
-            <ImagePlus />
+            <Paperclip />
           </IconButton>
           <Popover open={showEmojiPicker} onOpenChange={setShowEmojiPicker}>
             <PopoverTrigger
