@@ -201,6 +201,9 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
   const [showPins, setShowPins] = useState(false);
   const [showChannelThreads, setShowChannelThreads] = useState(false);
   const [thread, setThread] = useState<ThreadResponse | null>(null);
+  const threadRef = useRef(thread);
+  threadRef.current = thread;
+  const threadReq = useRef(0);
   const [threadFullView, setThreadFullView] = useState(false);
   const [threadReturn, setThreadReturn] = useState<"threads" | "channel-threads" | null>(null);
   const [threadWidth, setThreadWidth] = useState<number>(loadThreadWidth);
@@ -384,6 +387,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
         mentions.refresh();
       } else if (ev.type === "channel_delete" && ev.channelId) {
         mentions.refresh();
+        search.removeChannel(ev.channelId);
         if (threads.channelId === String(ev.channelId)) threads.setChannelId("all");
         if (viewRef.current === "threads") threads.refresh();
         setChannels((cs) => cs.filter((c) => c.id !== ev.channelId));
@@ -438,6 +442,11 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
             channelThreads.refresh();
           }
         }
+        if (ev.type === "message_edit") {
+          search.updateMessage(msg);
+        } else if (ev.type === "message_delete") {
+          search.removeMessage(msg.id);
+        }
         if (ev.type === "message") {
           setTyping((t) => {
             const { [msg.username]: _, ...rest } = t[msg.channelId] ?? {};
@@ -457,7 +466,12 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
             }));
         }
         if (msg.channelId === selectedId.current) {
-          if (ev.type === "message") {
+          if (ev.type === "message_edit") {
+          search.updateMessage(msg);
+        } else if (ev.type === "message_delete") {
+          search.removeMessage(msg.id);
+        }
+        if (ev.type === "message") {
             if (rootId) {
               setFeed((prev) =>
                 prev.channelId !== msg.channelId
@@ -592,6 +606,17 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
       if (isChat(selected)) syncChannel(selected.id);
       if (viewRef.current === "threads") threads.refresh();
       if (showChannelThreadsRef.current) channelThreads.refresh();
+      const openRoot = threadRef.current?.root;
+      if (openRoot && selectedId.current === openRoot.channelId) {
+        const req = ++threadReq.current;
+        api<ThreadResponse>(`/messages/${openRoot.id}/thread`)
+          .then((data) => {
+            if (threadReq.current === req && selectedId.current === openRoot.channelId) {
+              setThread(data);
+            }
+          })
+          .catch(() => {});
+      }
     },
   );
 
@@ -714,6 +739,8 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
         return;
       }
       if (thread) {
+        threadReq.current++;
+        setActive(null);
         setThread(null);
         setThreadReplyTo(null);
         setThreadJumpTarget(null);
@@ -729,6 +756,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
 
   useEffect(() => {
     selectedId.current = selected?.id ?? null;
+    threadReq.current++;
     setEditing(null);
     setReplyTo(null);
     setThreadReplyTo(null);
@@ -815,9 +843,10 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
         })
         .catch(() => {});
       if (jump.threadRootId > 0) {
+        const req = ++threadReq.current;
         api<ThreadResponse>(`/messages/${jump.threadRootId}/thread`)
           .then((data) => {
-            if (selectedId.current !== id) return;
+            if (threadReq.current !== req || selectedId.current !== id) return;
             setThread(data);
             setThreadFullView(Boolean(jump.fullView));
             setThreadReturn(jump.returnTo ?? null);
@@ -1130,6 +1159,8 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
   }
 
   function closeThread() {
+    threadReq.current++;
+    setActive(null);
     setThread(null);
     setThreadReplyTo(null);
     setThreadJumpTarget(null);
@@ -1148,6 +1179,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
   }
 
   async function openThread(m: Message) {
+    const req = ++threadReq.current;
     setActive(null);
     setShowPins(false);
     setShowChannelThreads(false);
@@ -1155,17 +1187,20 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
     setThreadJumpTarget(null);
     try {
       const data = await api<ThreadResponse>(`/messages/${m.id}/thread`);
-      if (selectedId.current === m.channelId) {
+      if (threadReq.current === req && selectedId.current === m.channelId) {
         setThread(data);
         setThreadFullView(false);
         setThreadReturn(null);
       }
     } catch (e) {
-      toast(e instanceof Error ? e.message : "could not open thread");
+      if (threadReq.current === req) {
+        toast(e instanceof Error ? e.message : "could not open thread");
+      }
     }
   }
 
   async function openChannelThread(item: ThreadItem, fullView = false) {
+    const req = ++threadReq.current;
     setActive(null);
     setShowPins(false);
     setShowChannelThreads(false);
@@ -1173,13 +1208,15 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
     setThreadJumpTarget(null);
     try {
       const data = await api<ThreadResponse>(`/messages/${item.message.id}/thread`);
-      if (selectedId.current === item.message.channelId) {
+      if (threadReq.current === req && selectedId.current === item.message.channelId) {
         setThread(data);
         setThreadFullView(fullView);
         setThreadReturn("channel-threads");
       }
     } catch (e) {
-      toast(e instanceof Error ? e.message : "could not open thread");
+      if (threadReq.current === req) {
+        toast(e instanceof Error ? e.message : "could not open thread");
+      }
     }
   }
 
@@ -1642,6 +1679,7 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
                     onTyping={sendTyping}
                     onCollapse={collapseAll}
                     onBusyChange={setMainBusy}
+                    onSent={hasNewer ? jumpToLatest : undefined}
                   />
                 </div>
               </div>
@@ -1688,7 +1726,10 @@ export default function Chat({ user, onLogout }: { user: User; onLogout: () => v
                     setThreadWidth(w);
                     saveThreadWidth(w);
                   }}
-                  onToggleFullView={() => setThreadFullView((v) => !v)}
+                  onToggleFullView={() => {
+                    setActive(null);
+                    setThreadFullView((v) => !v);
+                  }}
                   onBack={threadReturn ? returnFromThread : undefined}
                   backLabel={
                     threadReturn === "threads" ? "back to all threads" : "back to channel threads"

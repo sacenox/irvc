@@ -47,6 +47,7 @@ export default function Composer({
   onCollapse,
   onTyping,
   onBusyChange,
+  onSent,
 }: {
   channel: Channel;
   users: UserSummary[];
@@ -58,6 +59,7 @@ export default function Composer({
   onCollapse: () => void;
   onTyping: () => void;
   onBusyChange?: (busy: boolean) => void;
+  onSent?: () => void;
 }) {
   const { custom: customEmojis, showCustom, autocomplete: emojiAutocomplete } = useEmojis();
   const [body, setBody] = useState("");
@@ -282,6 +284,7 @@ export default function Composer({
           ...(threadRootId ? { threadRootId } : {}),
         }),
       });
+      onSent?.();
     } catch (e) {
       setBody(text);
       toast(e instanceof Error ? e.message : "could not send message");

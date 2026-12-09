@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { toast } from "./toast";
-import type { SearchPage, SearchResult } from "./types";
+import type { Message, SearchPage, SearchResult } from "./types";
 
 const debounceMs = 200;
 
@@ -118,6 +118,23 @@ export function useSearch() {
     }
   }, [results, loadingMore, hasMore, query, channelId, author]);
 
+  const removeChannel = useCallback((deletedId: number) => {
+    setChannelId((cur) => (cur === String(deletedId) ? "all" : cur));
+    setResults((prev) => prev.filter((r) => r.channel.id !== deletedId));
+  }, []);
+
+  const removeMessage = useCallback((deletedId: number) => {
+    setResults((prev) =>
+      prev.filter((r) => r.message.id !== deletedId && r.message.threadRootId !== deletedId),
+    );
+  }, []);
+
+  const updateMessage = useCallback((updated: Message) => {
+    setResults((prev) =>
+      prev.map((r) => (r.message.id === updated.id ? { ...r, message: updated } : r)),
+    );
+  }, []);
+
   return {
     query,
     setQuery,
@@ -134,5 +151,8 @@ export function useSearch() {
     submit,
     clear,
     loadOlder,
+    removeChannel,
+    removeMessage,
+    updateMessage,
   };
 }

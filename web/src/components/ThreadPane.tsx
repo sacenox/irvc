@@ -105,12 +105,13 @@ export function ThreadResizeHandle({
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    const current = clampThreadWidth(width, containerWidthOf(e.currentTarget));
     if (e.key === "ArrowLeft") {
       e.preventDefault();
-      stepWidth(e.currentTarget, width + 24);
+      stepWidth(e.currentTarget, current + 24);
     } else if (e.key === "ArrowRight") {
       e.preventDefault();
-      stepWidth(e.currentTarget, width - 24);
+      stepWidth(e.currentTarget, current - 24);
     } else if (e.key === "Home") {
       e.preventDefault();
       stepWidth(e.currentTarget, DEFAULT_THREAD_WIDTH);
@@ -133,14 +134,14 @@ export function ThreadResizeHandle({
       onLostPointerCapture={finishDrag}
       onKeyDown={onKeyDown}
       onDoubleClick={(e) => stepWidth(e.currentTarget, DEFAULT_THREAD_WIDTH)}
-      className="group absolute inset-y-0 -left-1 z-20 hidden w-2 cursor-col-resize touch-none select-none md:flex md:justify-center"
+      className="group absolute inset-y-0 -left-1 z-20 hidden w-2 cursor-col-resize touch-none select-none outline-none md:flex md:justify-center"
     >
       <span
         className={cn(
           "h-full w-0.5 transition-colors",
           dragging
             ? "bg-accent"
-            : "bg-transparent group-hover:bg-accent/60 group-focus-visible:bg-accent",
+            : "bg-transparent group-hover:bg-accent/60 group-focus-visible:w-1 group-focus-visible:bg-accent",
         )}
       />
     </div>

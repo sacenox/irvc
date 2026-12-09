@@ -34,6 +34,7 @@ type ScrollState = {
   jumpPending: boolean;
   smoothJumping: boolean;
   smoothTimer: number | null;
+  wasHidden: boolean;
 };
 
 function findAnchor(el: HTMLElement): Anchor | null {
@@ -228,7 +229,12 @@ export default function MessageList({
     jumpPending: false,
     smoothJumping: false,
     smoothTimer: null,
+    wasHidden: false,
   });
+  const jumpTargetRef = useRef(jumpTarget);
+  jumpTargetRef.current = jumpTarget;
+  const messageCountRef = useRef(messages.length);
+  messageCountRef.current = messages.length;
   scrollState.current.jumpPending =
     jumpTarget !== null &&
     jumpTarget !== undefined &&
@@ -244,61 +250,75 @@ export default function MessageList({
   });
   paging.current = { hasMore, loadingOlder, onLoadOlder, hasNewer, loadingNewer, onLoadNewer };
 
+  const applyJump = (el: HTMLDivElement, s: ScrollState, targetJump: JumpTarget): boolean => {
+    const target = el.querySelector<HTMLElement>(`[data-msg-id="${targetJump.id}"]`);
+    if (!target) {
+      if (messageCountRef.current > 0) {
+        s.handledJump = targetJump.seq;
+        s.jumpPending = false;
+        return false;
+      }
+      syncMetrics(el, s);
+      return true;
+    }
+    s.handledJump = targetJump.seq;
+    s.jumpPending = false;
+    clearSmoothJump(s);
+    const elRect = el.getBoundingClientRect();
+    const targetRect = target.getBoundingClientRect();
+    const targetTop = targetRect.top - elRect.top + el.scrollTop;
+    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+    const desired = Math.min(
+      maxScroll,
+      Math.max(0, targetTop - (el.clientHeight - target.offsetHeight) / 2),
+    );
+    const needsScroll = Math.abs(desired - el.scrollTop) >= 1;
+    const atBottom = !paging.current.hasNewer && desired >= maxScroll - 1;
+    setStick(el, s, atBottom);
+    if (needsScroll) {
+      const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (targetJump.smooth && !reduced) {
+        s.smoothJumping = true;
+        s.anchor = null;
+        s.programmaticTop = null;
+        s.smoothTimer = window.setTimeout(() => {
+          clearSmoothJump(s);
+          if (list.current) {
+            syncMetrics(list.current, s);
+            if (!s.stick) s.anchor = findAnchor(list.current);
+            checkPaging(list.current, s, paging.current);
+          }
+        }, 800);
+        el.scrollTo({ top: desired, behavior: "smooth" });
+      } else {
+        el.scrollTop = desired;
+        s.programmaticTop = el.scrollTop;
+        syncMetrics(el, s);
+        if (!s.stick) s.anchor = findAnchor(el);
+      }
+    } else {
+      syncMetrics(el, s);
+      if (!s.stick) s.anchor = findAnchor(el);
+    }
+    return true;
+  };
+  const applyJumpRef = useRef(applyJump);
+  applyJumpRef.current = applyJump;
+
   useLayoutEffect(() => {
     const el = list.current;
     if (!el) return;
     const s = scrollState.current;
+    if (el.clientHeight === 0) {
+      s.wasHidden = true;
+      return;
+    }
+    const unhidden = s.wasHidden;
+    s.wasHidden = false;
     el.style.overflowAnchor = s.stick ? "none" : "auto";
 
     if (jumpTarget && jumpTarget.seq !== s.handledJump) {
-      const target = el.querySelector<HTMLElement>(`[data-msg-id="${jumpTarget.id}"]`);
-      if (target) {
-        s.handledJump = jumpTarget.seq;
-        s.jumpPending = false;
-        clearSmoothJump(s);
-        const elRect = el.getBoundingClientRect();
-        const targetRect = target.getBoundingClientRect();
-        const targetTop = targetRect.top - elRect.top + el.scrollTop;
-        const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
-        const desired = Math.min(
-          maxScroll,
-          Math.max(0, targetTop - (el.clientHeight - target.offsetHeight) / 2),
-        );
-        const needsScroll = Math.abs(desired - el.scrollTop) >= 1;
-        const staysPinned =
-          !needsScroll && s.stick && !paging.current.hasNewer && desired >= maxScroll - 1;
-        if (!staysPinned) {
-          setStick(el, s, false);
-        }
-        if (needsScroll) {
-          const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-          if (jumpTarget.smooth && !reduced) {
-            s.smoothJumping = true;
-            s.anchor = null;
-            s.programmaticTop = null;
-            s.smoothTimer = window.setTimeout(() => {
-              clearSmoothJump(s);
-              if (list.current) {
-                syncMetrics(list.current, s);
-                if (!s.stick) s.anchor = findAnchor(list.current);
-                checkPaging(list.current, s, paging.current);
-              }
-            }, 800);
-            el.scrollTo({ top: desired, behavior: "smooth" });
-          } else {
-            el.scrollTop = desired;
-            s.programmaticTop = el.scrollTop;
-            syncMetrics(el, s);
-            s.anchor = findAnchor(el);
-          }
-        } else {
-          syncMetrics(el, s);
-          if (!s.stick) s.anchor = findAnchor(el);
-        }
-      } else {
-        syncMetrics(el, s);
-      }
-      return;
+      if (applyJump(el, s, jumpTarget)) return;
     }
 
     if (s.stick) {
@@ -306,6 +326,7 @@ export default function MessageList({
     } else {
       restoreAnchor(el, s, true);
     }
+    if (unhidden) checkPaging(el, s, paging.current);
   }, [messages, loadingOlder, loadingNewer, jumpTarget, collapsed, hidePreviews]);
 
   useEffect(() => {
@@ -315,15 +336,30 @@ export default function MessageList({
     const finishSmooth = () => {
       if (!s.smoothJumping) return;
       clearSmoothJump(s);
+      if (el.clientHeight === 0) return;
       syncMetrics(el, s);
       if (!s.stick) s.anchor = findAnchor(el);
       checkPaging(el, s, paging.current);
     };
     const onLayout = () => {
+      if (el.clientHeight === 0) {
+        s.wasHidden = true;
+        return;
+      }
+      const unhidden = s.wasHidden;
+      s.wasHidden = false;
+      const pending = jumpTargetRef.current;
+      if (pending && pending.seq !== s.handledJump) {
+        if (applyJumpRef.current(el, s, pending)) return;
+      }
       if (s.stick) pinToBottom(el, s);
-      else restoreAnchor(el, s, false);
+      else restoreAnchor(el, s, unhidden);
     };
     const ro = new ResizeObserver(() => {
+      if (el.clientHeight === 0) {
+        s.wasHidden = true;
+        return;
+      }
       onLayout();
       checkPaging(el, s, paging.current);
     });
@@ -349,6 +385,10 @@ export default function MessageList({
       }
     };
     const onScroll = () => {
+      if (el.clientHeight === 0) {
+        s.wasHidden = true;
+        return;
+      }
       if (s.smoothJumping) {
         syncMetrics(el, s);
         if (s.smoothTimer !== null) clearTimeout(s.smoothTimer);

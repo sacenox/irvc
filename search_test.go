@@ -111,6 +111,9 @@ func TestSearchSpecialCharacters(t *testing.T) {
 		{`""`, nil},
 		{"   ", nil},
 		{"390", []int64{idMention}},
+		{"foo\x00bar", nil},
+		{"#39\x00", []int64{idIssue}},
+		{"\x00", nil},
 	}
 	for _, tc := range cases {
 		res := s.search(t, r, "ana", url.Values{"q": {tc.query}})

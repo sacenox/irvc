@@ -161,7 +161,7 @@ func (s *Server) accessibleChannels(userID int64) (map[int64]Channel, []int64, e
 
 func (s *Server) handleSearch(c *gin.Context) {
 	user := c.MustGet("user").(User)
-	rawQuery := strings.TrimSpace(c.Query("q"))
+	rawQuery := strings.TrimSpace(strings.ReplaceAll(c.Query("q"), "\x00", ""))
 	if utf8.RuneCountInString(rawQuery) > maxSearchQueryRunes {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "query too long"})
 		return
