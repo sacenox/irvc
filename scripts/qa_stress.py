@@ -424,11 +424,45 @@ def seed_world(base_url, tok_alice, tok_bob, tmpdir):
         {"body": f"media-scroll-bottom-marker\n![clip.mp4]({video_url})"},
     )
 
+    scroll_anchor = alice.request("POST", "/api/channels", {"type": "text", "name": "scroll-anchor"})
+    said = scroll_anchor["id"]
+    anchor_target = None
+    for i in range(1, 126):
+        sender = alice if i % 2 == 1 else bob
+        body = f"anchor-msg-{i:03d} message for scroll stability verification"
+        if i in (10, 20, 50, 70, 90):
+            body += f"\n![tall-poster.png]({tall_url})"
+        posted = sender.request("POST", f"/api/channels/{said}/messages", {"body": body})
+        if i == 80:
+            anchor_target = posted
+    anchor_reply_bottom = bob.request(
+        "POST",
+        f"/api/channels/{said}/messages",
+        {"body": "anchor-reply-bottom jumping back to 080", "replyToId": anchor_target["id"]},
+    )
+    thread_reply_target = None
+    thread_reply_last = None
+    for idx in range(1, 26):
+        sender = alice if idx % 2 == 1 else bob
+        payload = {"body": f"anchor-thread-reply-{idx:02d} body text", "threadRootId": anchor_reply_bottom["id"]}
+        if idx == 25 and thread_reply_target is not None:
+            payload["replyToId"] = thread_reply_target["id"]
+        posted = sender.request("POST", f"/api/channels/{said}/messages", payload)
+        if idx == 2:
+            thread_reply_target = posted
+        if idx == 25:
+            thread_reply_last = posted
+
     return {
         "bob": bob,
         "channel_id": gid,
         "media_scroll_id": msid,
         "media_scroll_last_id": media_scroll_last["id"],
+        "scroll_anchor_id": said,
+        "anchor_target_id": anchor_target["id"],
+        "anchor_reply_bottom_id": anchor_reply_bottom["id"],
+        "anchor_thread_target_id": thread_reply_target["id"],
+        "anchor_thread_last_id": thread_reply_last["id"],
         "wide_url": wide_url,
         "tall_url": tall_url,
         "portrait_url": portrait_url,
@@ -785,6 +819,318 @@ def run_suite(browser, base_url, world, out_dir, runner):
         return f"media-scroll dist={ms_pin['dist']:.1f}px, paged scrollTop={after_page['scrollTop']:.0f}px, general dist={gen_pin2['dist']:.1f}px"
 
     runner.check("#23 channel switching scroll-to-bottom and history position preservation", check_channel_switch_scroll)
+
+    def check_issue_36_scroll_stability():
+        browser.eval_json(
+            """
+            const btn = [...document.querySelectorAll('nav button, aside button')].find(b =>
+              b.textContent.trim() === 'scroll-anchor' ||
+              [...b.querySelectorAll('span')].some(s => s.textContent.trim() === 'scroll-anchor')
+            );
+            btn.click();
+            return true;
+            """
+        )
+        browser.wait_for(
+            f'return !!document.querySelector(\'main [data-msg-id="{world["anchor_reply_bottom_id"]}"]\');',
+            timeout=10.0,
+            label="scroll-anchor loaded",
+        )
+        time.sleep(0.25)
+
+        initial = browser.eval_json(
+            """
+            const scroller = document.querySelector('main .overflow-y-auto');
+            return {
+              dist: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop,
+              overflowAnchor: getComputedStyle(scroller).overflowAnchor,
+              scrollTop: scroller.scrollTop,
+            };
+            """
+        )
+        assert initial["dist"] <= 2, f"#36 scroll-anchor not pinned initially: {initial}"
+        assert initial["overflowAnchor"] == "none", f"#36 expected overflow-anchor none when pinned: {initial}"
+
+        gentle = browser.eval_json(
+            """
+            const scroller = document.querySelector('main .overflow-y-auto');
+            const before = scroller.scrollTop;
+            scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -1, bubbles: true, cancelable: true }));
+            scroller.scrollTop = Math.max(0, before - 1);
+            scroller.dispatchEvent(new Event('scroll'));
+            return {
+              before,
+              after: scroller.scrollTop,
+              overflowAnchor: getComputedStyle(scroller).overflowAnchor,
+            };
+            """
+        )
+        assert gentle["overflowAnchor"] == "auto", f"#36 overflow-anchor stayed none after gentle scroll up: {gentle}"
+        world["bob"].request(
+            "POST",
+            f"/api/channels/{world['channel_id']}/messages",
+            {"body": "unrelated channel message triggering unread re-render"},
+        )
+        browser.eval_json(
+            f"""
+            const row = document.querySelector('main [data-msg-id="{world["anchor_reply_bottom_id"]}"]');
+            row.querySelector('button[aria-label="message actions"]').click();
+            return true;
+            """
+        )
+        time.sleep(0.2)
+        after_rerender = browser.eval_json(
+            """
+            const scroller = document.querySelector('main .overflow-y-auto');
+            const maxScroll = scroller.scrollHeight - scroller.clientHeight;
+            return {
+              scrollTop: scroller.scrollTop,
+              maxScroll,
+              overflowAnchor: getComputedStyle(scroller).overflowAnchor,
+            };
+            """
+        )
+        browser.run("press", "Escape")
+        assert abs(after_rerender["scrollTop"] - gentle["after"]) <= 0.5, (
+            f"#36 gentle upward scroll snapped back on re-render: gentle={gentle}, after={after_rerender}"
+        )
+        assert after_rerender["overflowAnchor"] == "auto", f"#36 overflow-anchor flipped back to none: {after_rerender}"
+
+        browser.eval_json(
+            """
+            const scroller = document.querySelector('main .overflow-y-auto');
+            scroller.scrollTop = scroller.scrollHeight;
+            scroller.dispatchEvent(new Event('scroll'));
+            return true;
+            """
+        )
+        time.sleep(0.1)
+        restuck = browser.eval_json(
+            """
+            const scroller = document.querySelector('main .overflow-y-auto');
+            return {
+              dist: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop,
+              overflowAnchor: getComputedStyle(scroller).overflowAnchor,
+            };
+            """
+        )
+        assert restuck["dist"] <= 2 and restuck["overflowAnchor"] == "none", f"#36 did not restick at bottom: {restuck}"
+
+        browser.eval_json(
+            f"""
+            const row = document.querySelector('main [data-msg-id="{world["anchor_reply_bottom_id"]}"]');
+            const btn = [...row.querySelectorAll('button')].find(b => b.textContent.includes('anchor-msg-080'));
+            btn.click();
+            return true;
+            """
+        )
+        browser.wait_for(
+            f"""
+            const scroller = document.querySelector('main .overflow-y-auto');
+            const target = scroller.querySelector('[data-msg-id="{world["anchor_target_id"]}"]');
+            if (!target) return false;
+            const sRect = scroller.getBoundingClientRect();
+            const tRect = target.getBoundingClientRect();
+            const dist = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
+            return dist > 150 && tRect.top >= sRect.top - 10 && tRect.bottom <= sRect.bottom + 10;
+            """,
+            timeout=5.0,
+            label="reply jump reached target",
+        )
+        time.sleep(0.4)
+        reply_jump = browser.eval_json(
+            f"""
+            const scroller = document.querySelector('main .overflow-y-auto');
+            const target = scroller.querySelector('[data-msg-id="{world["anchor_target_id"]}"]');
+            const sRect = scroller.getBoundingClientRect();
+            const tRect = target.getBoundingClientRect();
+            return {{
+              dist: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop,
+              inView: tRect.top >= sRect.top - 10 && tRect.bottom <= sRect.bottom + 10,
+              overflowAnchor: getComputedStyle(scroller).overflowAnchor,
+            }};
+            """
+        )
+        assert reply_jump["inView"] and reply_jump["dist"] > 150, f"#36 reply jump snapped back: {reply_jump}"
+
+        browser.eval_json(
+            f"""
+            const row = document.querySelector('main [data-msg-id="{world["anchor_reply_bottom_id"]}"]');
+            const btn = [...row.querySelectorAll('button')].find(b => b.textContent.includes('replies'));
+            btn.click();
+            return true;
+            """
+        )
+        browser.wait_for(
+            f'return !!document.querySelector(\'aside[aria-label="thread"] [data-msg-id="{world["anchor_thread_last_id"]}"]\');',
+            timeout=8.0,
+            label="anchor thread replies loaded",
+        )
+        time.sleep(0.15)
+        browser.eval_json(
+            f"""
+            const aside = document.querySelector('aside[aria-label="thread"]');
+            const row = aside.querySelector('[data-msg-id="{world["anchor_thread_last_id"]}"]');
+            const btn = [...row.querySelectorAll('button')].find(b => b.textContent.includes('anchor-thread-reply-02'));
+            btn.click();
+            return true;
+            """
+        )
+        browser.wait_for(
+            f"""
+            const aside = document.querySelector('aside[aria-label="thread"]');
+            const scroller = aside.querySelector('.min-h-0.flex-1.overflow-y-auto');
+            const target = scroller.querySelector('[data-msg-id="{world["anchor_thread_target_id"]}"]');
+            if (!target) return false;
+            const sRect = scroller.getBoundingClientRect();
+            const tRect = target.getBoundingClientRect();
+            const dist = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
+            return dist > 80 && tRect.top >= sRect.top - 10 && tRect.bottom <= sRect.bottom + 10;
+            """,
+            timeout=5.0,
+            label="thread reply jump reached target",
+        )
+        browser.eval_json(
+            """
+            document.querySelector('aside[aria-label="thread"] button[aria-label="close thread"]').click();
+            return true;
+            """
+        )
+
+        switch_channel("general", world["tall_root_id"])
+        browser.eval_json(
+            """
+            const origFetch = window.fetch.bind(window);
+            window.__origFetch36 = origFetch;
+            window.fetch = async (input, init) => {
+              const url = typeof input === 'string' ? input : input.url;
+              if (url.includes('/messages?before=')) {
+                await new Promise(r => setTimeout(r, 350));
+              }
+              return origFetch(input, init);
+            };
+            const btn = [...document.querySelectorAll('nav button, aside button')].find(b =>
+              b.textContent.trim() === 'scroll-anchor' ||
+              [...b.querySelectorAll('span')].some(s => s.textContent.trim() === 'scroll-anchor')
+            );
+            btn.click();
+            return true;
+            """
+        )
+        browser.wait_for(
+            f'return !!document.querySelector(\'main [data-msg-id="{world["anchor_reply_bottom_id"]}"]\');',
+            timeout=10.0,
+            label="scroll-anchor reloaded",
+        )
+        time.sleep(0.2)
+
+        before_page = browser.eval_json(
+            """
+            const scroller = document.querySelector('main .overflow-y-auto');
+            scroller.scrollTop = 320;
+            scroller.dispatchEvent(new Event('scroll'));
+            const sRect = scroller.getBoundingClientRect();
+            const rows = [...scroller.querySelectorAll('[data-msg-id]')];
+            const vis = rows.find(r => r.getBoundingClientRect().top >= sRect.top);
+            const anchorId = vis.getAttribute('data-msg-id');
+            const yAt320 = vis.getBoundingClientRect().top - sRect.top;
+            scroller.scrollTop = 140;
+            scroller.dispatchEvent(new Event('scroll'));
+            const rows2 = [...scroller.querySelectorAll('[data-msg-id]')];
+            const vis2 = rows2.find(r => r.getBoundingClientRect().top >= sRect.top);
+            return {
+              anchorId: vis2.getAttribute('data-msg-id'),
+              yBefore: vis2.getBoundingClientRect().top - sRect.top,
+              yAt320,
+              prevId: anchorId,
+            };
+            """
+        )
+        browser.wait_for(
+            "return document.body.innerText.includes('loading older messages…');",
+            timeout=3.0,
+            label="loading older banner mounted",
+        )
+        during_loading = browser.eval_json(
+            f"""
+            const scroller = document.querySelector('main .overflow-y-auto');
+            const sRect = scroller.getBoundingClientRect();
+            const row = scroller.querySelector('[data-msg-id="{before_page["anchorId"]}"]');
+            return {{
+              yLoading: row.getBoundingClientRect().top - sRect.top,
+              scrollTop: scroller.scrollTop,
+            }};
+            """
+        )
+        browser.wait_for(
+            "return document.body.innerText.includes('anchor-msg-001');",
+            timeout=8.0,
+            label="scroll-anchor older page loaded",
+        )
+        time.sleep(0.15)
+        after_older = browser.eval_json(
+            f"""
+            if (window.__origFetch36) {{
+              window.fetch = window.__origFetch36;
+              delete window.__origFetch36;
+            }}
+            const scroller = document.querySelector('main .overflow-y-auto');
+            const sRect = scroller.getBoundingClientRect();
+            const row = scroller.querySelector('[data-msg-id="{before_page["anchorId"]}"]');
+            return {{
+              yAfter: row.getBoundingClientRect().top - sRect.top,
+              scrollTop: scroller.scrollTop,
+            }};
+            """
+        )
+        banner_delta = abs(during_loading["yLoading"] - before_page["yBefore"])
+        page_delta = abs(after_older["yAfter"] - before_page["yBefore"])
+        assert banner_delta <= 1.5, f"#36 loading banner hopped content by {banner_delta}px: before={before_page}, loading={during_loading}"
+        assert page_delta <= 1.5, f"#36 older page load shifted content by {page_delta}px: before={before_page}, after={after_older}"
+
+        media_before = browser.eval_json(
+            f"""
+            const scroller = document.querySelector('main .overflow-y-auto');
+            const sRect = scroller.getBoundingClientRect();
+            const row = scroller.querySelector('[data-msg-id="{before_page["anchorId"]}"]');
+            const yBefore = row.getBoundingClientRect().top - sRect.top;
+            const prevRow = row.previousElementSibling;
+            const spacer = document.createElement('div');
+            spacer.id = 'qa-media-spacer-36';
+            spacer.style.height = '220px';
+            prevRow.appendChild(spacer);
+            prevRow.dispatchEvent(new Event('load', {{ bubbles: false }}));
+            return {{ yBefore }};
+            """
+        )
+        time.sleep(0.15)
+        media_after = browser.eval_json(
+            f"""
+            const scroller = document.querySelector('main .overflow-y-auto');
+            const sRect = scroller.getBoundingClientRect();
+            const row = scroller.querySelector('[data-msg-id="{before_page["anchorId"]}"]');
+            const yAfter = row.getBoundingClientRect().top - sRect.top;
+            document.getElementById('qa-media-spacer-36')?.remove();
+            return {{ yAfter }};
+            """
+        )
+        media_delta = abs(media_after["yAfter"] - media_before["yBefore"])
+        assert media_delta <= 1.5, f"#36 media growth above anchor shifted viewport: before={media_before}, after={media_after}"
+
+        switch_channel("general", world["tall_root_id"])
+        gen_back = browser.eval_json(
+            """
+            const scroller = document.querySelector('main .overflow-y-auto');
+            return { dist: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop };
+            """
+        )
+        assert gen_back["dist"] <= 2, f"#36 returning to general not pinned: {gen_back}"
+        return (
+            f"gentle=unstuck(auto), replyJump+threadJump=ok, "
+            f"bannerDelta={banner_delta:.1f}px, pageDelta={page_delta:.1f}px, mediaDelta={media_delta:.1f}px"
+        )
+
+    runner.check("#36 scroll anchoring, gentle unstick, reply jumps, and banner stability", check_issue_36_scroll_stability)
 
     def check_portrait_lightbox_desktop():
         browser.eval_json(
