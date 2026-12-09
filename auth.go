@@ -19,15 +19,17 @@ import (
 )
 
 const (
-	cookieName    = "irvc_session"
-	sessionTTL    = 30 * 24 * time.Hour
-	inviteTTL     = 14 * 24 * time.Hour
-	argonTime     = 1
-	argonMemory   = 64 * 1024
-	argonThreads  = 4
-	argonKeyLen   = 32
-	minPassword   = 8
-	maxMessageLen = 40000
+	cookieName      = "irvc_session"
+	sessionTTL      = 30 * 24 * time.Hour
+	inactivityTTL   = 28 * 24 * time.Hour
+	inactivityCheck = time.Hour
+	inviteTTL       = 14 * 24 * time.Hour
+	argonTime       = 1
+	argonMemory     = 64 * 1024
+	argonThreads    = 4
+	argonKeyLen     = 32
+	minPassword     = 8
+	maxMessageLen   = 40000
 )
 
 func randToken() string {
@@ -114,14 +116,16 @@ func (s *Server) currentUser(c *gin.Context) (User, bool) {
 		return User{}, false
 	}
 	var u User
+	var inactive int
 	err = s.db.QueryRow(
-		`SELECT u.id, u.username, u.created_at, u.status FROM sessions s JOIN users u ON u.id = s.user_id
-		 WHERE s.id = ? AND s.expires_at > ?`,
+		`SELECT u.id, u.username, u.created_at, u.status, u.inactive FROM sessions s JOIN users u ON u.id = s.user_id
+		 WHERE s.id = ? AND s.expires_at > ? AND u.inactive = 0`,
 		token, time.Now().Unix(),
-	).Scan(&u.ID, &u.Username, &u.CreatedAt, &u.Status)
+	).Scan(&u.ID, &u.Username, &u.CreatedAt, &u.Status, &inactive)
 	if err != nil {
 		return User{}, false
 	}
+	u.Inactive = inactive != 0
 	u.Trusted = s.cfg.trusted(u.Username)
 	return u, true
 }
@@ -155,19 +159,31 @@ func (s *Server) handleLogin(c *gin.Context) {
 		return
 	}
 	var u User
+	var inactive int
 	err := s.db.QueryRow(
-		`SELECT id, username, pass_hash, created_at, status FROM users WHERE username = ?`,
+		`SELECT id, username, pass_hash, created_at, status, inactive FROM users WHERE username = ?`,
 		req.Username,
-	).Scan(&u.ID, &u.Username, &u.PassHash, &u.CreatedAt, &u.Status)
+	).Scan(&u.ID, &u.Username, &u.PassHash, &u.CreatedAt, &u.Status, &inactive)
 	if err != nil || !checkPassword(req.Password, u.PassHash) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid username or password"})
+		return
+	}
+	if _, err := s.db.Exec(
+		`UPDATE users SET last_login_at = ?, inactive = 0 WHERE id = ?`,
+		time.Now().Unix(), u.ID,
+	); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
 	}
 	if err := s.setSession(c, u.ID); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "session"})
 		return
 	}
+	u.Inactive = false
 	u.Trusted = s.cfg.trusted(u.Username)
+	if inactive != 0 && s.hub != nil {
+		s.hub.broadcastPresence()
+	}
 	c.JSON(http.StatusOK, u)
 }
 
@@ -220,10 +236,16 @@ type userSummary struct {
 	ID       int64  `json:"id"`
 	Username string `json:"username"`
 	Status   string `json:"status,omitempty"`
+	Inactive bool   `json:"inactive,omitempty"`
 }
 
 func (s *Server) handleUsers(c *gin.Context) {
-	rows, err := s.db.Query(`SELECT id, username, status FROM users ORDER BY username`)
+	if s.hub != nil {
+		if n, err := s.hub.syncInactive(time.Now()); err == nil && n > 0 {
+			s.hub.broadcastPresence()
+		}
+	}
+	rows, err := s.db.Query(`SELECT id, username, status, inactive FROM users ORDER BY username`)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
@@ -232,10 +254,12 @@ func (s *Server) handleUsers(c *gin.Context) {
 	users := []userSummary{}
 	for rows.Next() {
 		var u userSummary
-		if err := rows.Scan(&u.ID, &u.Username, &u.Status); err != nil {
+		var inactive int
+		if err := rows.Scan(&u.ID, &u.Username, &u.Status, &inactive); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 			return
 		}
+		u.Inactive = inactive != 0
 		users = append(users, u)
 	}
 	c.JSON(http.StatusOK, users)
@@ -284,9 +308,10 @@ func (s *Server) handleClaim(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid or expired invite"})
 		return
 	}
+	now := time.Now().Unix()
 	res, err := tx.Exec(
-		`INSERT INTO users (username, pass_hash, created_at) VALUES (?, ?, ?)`,
-		req.Username, hashPassword(req.Password), time.Now().Unix(),
+		`INSERT INTO users (username, pass_hash, created_at, last_login_at, inactive) VALUES (?, ?, ?, ?, 0)`,
+		req.Username, hashPassword(req.Password), now, now,
 	)
 	if err != nil {
 		c.JSON(http.StatusConflict, gin.H{"error": "username taken"})
@@ -295,7 +320,7 @@ func (s *Server) handleClaim(c *gin.Context) {
 	userID, _ := res.LastInsertId()
 	if _, err := tx.Exec(
 		`UPDATE invites SET used_by = ?, used_at = ? WHERE token = ?`,
-		userID, time.Now().Unix(), req.Token,
+		userID, now, req.Token,
 	); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
@@ -308,7 +333,10 @@ func (s *Server) handleClaim(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "session"})
 		return
 	}
-	c.JSON(http.StatusOK, User{ID: userID, Username: req.Username, CreatedAt: time.Now().Unix(), Trusted: s.cfg.trusted(req.Username)})
+	if s.hub != nil {
+		s.hub.broadcastPresence()
+	}
+	c.JSON(http.StatusOK, User{ID: userID, Username: req.Username, CreatedAt: now, Trusted: s.cfg.trusted(req.Username)})
 }
 
 func (s *Server) handleInviteInfo(c *gin.Context) {

@@ -455,11 +455,13 @@ function UserList({
   online: Set<string>;
   onSelectUser: (u: UserSummary) => void;
 }) {
-  const sorted = [...users].sort(
-    (a, b) =>
-      Number(online.has(b.username)) - Number(online.has(a.username)) ||
-      a.username.localeCompare(b.username),
-  );
+  const sorted = users
+    .filter((u) => !u.inactive)
+    .sort(
+      (a, b) =>
+        Number(online.has(b.username)) - Number(online.has(a.username)) ||
+        a.username.localeCompare(b.username),
+    );
   return (
     <ul className="space-y-0.5">
       {sorted.map((u) => (

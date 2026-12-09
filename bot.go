@@ -34,8 +34,8 @@ func createBotToken(db *sql.DB, username string) (string, error) {
 	err = tx.QueryRow(`SELECT id, pass_hash FROM users WHERE username = ?`, username).Scan(&userID, &passHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		res, err := tx.Exec(
-			`INSERT INTO users (username, pass_hash, created_at) VALUES (?, '', ?)`,
-			username, now,
+			`INSERT INTO users (username, pass_hash, created_at, last_login_at, inactive) VALUES (?, '', ?, ?, 0)`,
+			username, now, now,
 		)
 		if err != nil {
 			return "", fmt.Errorf("create bot user %q: %w", username, err)
@@ -115,15 +115,28 @@ func (s *Server) bearerUser(header string) (User, bool) {
 		return User{}, false
 	}
 	var u User
+	var lastLoginAt int64
+	var inactive int
 	err := s.db.QueryRow(
-		`SELECT u.id, u.username, u.created_at, u.status
+		`SELECT u.id, u.username, u.created_at, u.status, u.last_login_at, u.inactive
 		 FROM bot_tokens t JOIN users u ON u.id = t.user_id
 		 WHERE t.token_hash = ? AND u.pass_hash = ''`,
 		hashBotToken(token),
-	).Scan(&u.ID, &u.Username, &u.CreatedAt, &u.Status)
+	).Scan(&u.ID, &u.Username, &u.CreatedAt, &u.Status, &lastLoginAt, &inactive)
 	if err != nil {
 		return User{}, false
 	}
+	now := time.Now().Unix()
+	if inactive != 0 {
+		if _, err := s.db.Exec(`UPDATE users SET last_login_at = ?, inactive = 0 WHERE id = ?`, now, u.ID); err == nil {
+			if s.hub != nil {
+				s.hub.broadcastPresence()
+			}
+		}
+	} else if now-lastLoginAt >= int64(inactivityCheck/time.Second) {
+		_, _ = s.db.Exec(`UPDATE users SET last_login_at = ? WHERE id = ?`, now, u.ID)
+	}
+	u.Inactive = false
 	u.Trusted = s.cfg.trusted(u.Username)
 	return u, true
 }
