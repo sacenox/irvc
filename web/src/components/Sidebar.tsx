@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Hash,
   LogOut,
+  MessageSquare,
   MoreHorizontal,
   Plus,
   Search,
@@ -49,9 +50,11 @@ interface Props {
   selected: Channel | null;
   mentions: number;
   mentionsOpen: boolean;
+  threadsOpen: boolean;
   searchOpen: boolean;
   mutedMentions: Record<GroupMention, number[]>;
   onOpenMentions: () => void;
+  onOpenThreads: () => void;
   onOpenSearch: () => void;
   onToggleMute: (c: Channel, kind: GroupMention) => void;
   users: UserSummary[];
@@ -84,9 +87,11 @@ export default function Sidebar({
   selected,
   mentions,
   mentionsOpen,
+  threadsOpen,
   searchOpen,
   mutedMentions,
   onOpenMentions,
+  onOpenThreads,
   onOpenSearch,
   onToggleMute,
   users,
@@ -134,6 +139,12 @@ export default function Sidebar({
             badge={mentions}
             active={mentionsOpen}
             onSelect={onOpenMentions}
+          />
+          <ChannelRow
+            icon={<MessageSquare size={14} />}
+            name="threads"
+            active={threadsOpen}
+            onSelect={onOpenThreads}
           />
           <ChannelRow
             icon={<Search size={14} />}

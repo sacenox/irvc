@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"math"
 	"net/http"
 	"slices"
 	"strconv"
@@ -10,7 +11,16 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const maxThreadUsers = 3
+const (
+	maxThreadUsers = 3
+	threadsPage    = 50
+)
+
+type ThreadItem struct {
+	Message     Message `json:"message"`
+	Channel     Channel `json:"channel"`
+	LastReplyID int64   `json:"lastReplyId"`
+}
 
 func (s *Server) validateThreadRoot(channelID, rootID int64) bool {
 	var targetChannel int64
@@ -111,4 +121,128 @@ func (s *Server) handleThread(c *gin.Context) {
 	rootSlice := []Message{root}
 	s.attachThreadSummaries(rootSlice)
 	c.JSON(http.StatusOK, gin.H{"root": rootSlice[0], "replies": replies})
+}
+
+func (s *Server) handleThreads(c *gin.Context) {
+	user := c.MustGet("user").(User)
+	var channelFilter int64
+	if rawChannel := strings.TrimSpace(c.Query("channel")); rawChannel != "" {
+		id, err := strconv.ParseInt(rawChannel, 10, 64)
+		if err != nil || id <= 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "bad channel"})
+			return
+		}
+		if !s.checkTextOrDM(c, id, user.ID) {
+			return
+		}
+		channelFilter = id
+	}
+	s.serveThreads(c, user.ID, channelFilter)
+}
+
+func (s *Server) handleChannelThreads(c *gin.Context) {
+	user := c.MustGet("user").(User)
+	channelID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || channelID <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad channel"})
+		return
+	}
+	if !s.checkTextOrDM(c, channelID, user.ID) {
+		return
+	}
+	s.serveThreads(c, user.ID, channelID)
+}
+
+func (s *Server) serveThreads(c *gin.Context, userID, channelFilter int64) {
+	before, _ := strconv.ParseInt(c.Query("before"), 10, 64)
+	if before <= 0 {
+		before = math.MaxInt64
+	}
+	byID, accessibleIDs, err := s.accessibleChannels(userID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+		return
+	}
+	var targetIDs []int64
+	if channelFilter > 0 {
+		if _, ok := byID[channelFilter]; !ok {
+			c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+			return
+		}
+		targetIDs = []int64{channelFilter}
+	} else {
+		targetIDs = accessibleIDs
+	}
+	if len(targetIDs) == 0 {
+		c.JSON(http.StatusOK, gin.H{"threads": []ThreadItem{}, "hasMore": false})
+		return
+	}
+
+	var qb strings.Builder
+	var args []any
+	qb.WriteString(messageSelect)
+	qb.WriteString(`, MAX(r.id) AS last_reply_id
+		 FROM messages r
+		 JOIN messages m ON m.id = r.thread_root_id AND m.thread_root_id IS NULL
+		 JOIN users u ON u.id = m.user_id
+		 WHERE r.thread_root_id IS NOT NULL AND r.channel_id IN (`)
+	for i, id := range targetIDs {
+		if i > 0 {
+			qb.WriteByte(',')
+		}
+		qb.WriteByte('?')
+		args = append(args, id)
+	}
+	qb.WriteString(`)
+		 GROUP BY m.id
+		 HAVING MAX(r.id) < ?
+		 ORDER BY last_reply_id DESC
+		 LIMIT ?`)
+	args = append(args, before, threadsPage+1)
+
+	rows, err := s.db.Query(qb.String(), args...)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+		return
+	}
+	defer rows.Close()
+
+	messages := []Message{}
+	lastReplyIDs := []int64{}
+	for rows.Next() {
+		var m Message
+		var preview sql.NullString
+		var lastReplyID int64
+		if err := rows.Scan(
+			&m.ID, &m.ChannelID, &m.UserID, &m.Username, &m.Body, &m.CreatedAt,
+			&m.EditedAt, &preview, &m.ReplyToID, &m.ThreadRootID, &lastReplyID,
+		); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+			return
+		}
+		m.Preview = decodePreview(preview.String)
+		messages = append(messages, m)
+		lastReplyIDs = append(lastReplyIDs, lastReplyID)
+	}
+	if err := rows.Err(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+		return
+	}
+
+	hasMore := len(messages) > threadsPage
+	if hasMore {
+		messages = messages[:threadsPage]
+		lastReplyIDs = lastReplyIDs[:threadsPage]
+	}
+	s.attachThreadSummaries(messages)
+
+	items := make([]ThreadItem, 0, len(messages))
+	for i, m := range messages {
+		items = append(items, ThreadItem{
+			Message:     m,
+			Channel:     byID[m.ChannelID],
+			LastReplyID: lastReplyIDs[i],
+		})
+	}
+	c.JSON(http.StatusOK, gin.H{"threads": items, "hasMore": hasMore})
 }

@@ -1,12 +1,151 @@
-import { MessageSquare, X } from "lucide-react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type PointerEvent,
+} from "react";
+import { ArrowLeft, Maximize2, MessageSquare, Minimize2, X } from "lucide-react";
 import { cn } from "cn";
 import { IconButton } from "@/ui";
 import { userColor } from "../lib/scheme";
+import {
+  clampThreadWidth,
+  DEFAULT_THREAD_WIDTH,
+  MAX_THREAD_WIDTH,
+  MIN_THREAD_WIDTH,
+} from "../lib/threads";
 import { Time } from "../lib/time";
 import type { Channel, GroupMention, Message, Reaction, UserSummary } from "../lib/types";
 import Composer from "./Composer";
 import Markdown from "./Markdown";
 import MessageList from "./MessageList";
+
+export function ThreadResizeHandle({
+  width,
+  onWidthChange,
+  onWidthCommit,
+}: {
+  width: number;
+  onWidthChange: (width: number) => void;
+  onWidthCommit: (width: number) => void;
+}) {
+  const [dragging, setDragging] = useState(false);
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startWidth: number;
+    containerWidth: number;
+    latestWidth: number;
+  } | null>(null);
+
+  useEffect(
+    () => () => {
+      if (dragRef.current) {
+        document.body.style.cursor = "";
+        document.body.style.userSelect = "";
+      }
+    },
+    [],
+  );
+
+  function containerWidthOf(el: HTMLElement): number {
+    return el.parentElement?.parentElement?.getBoundingClientRect().width ?? 0;
+  }
+
+  function onPointerDown(e: PointerEvent<HTMLDivElement>) {
+    if (e.button !== 0) return;
+    const aside = e.currentTarget.parentElement;
+    const startWidth = aside ? aside.getBoundingClientRect().width : width;
+    const containerWidth = containerWidthOf(e.currentTarget);
+    e.preventDefault();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {}
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startWidth,
+      containerWidth,
+      latestWidth: clampThreadWidth(startWidth, containerWidth),
+    };
+    setDragging(true);
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+  }
+
+  function onPointerMove(e: PointerEvent<HTMLDivElement>) {
+    const d = dragRef.current;
+    if (!d || e.pointerId !== d.pointerId) return;
+    const next = clampThreadWidth(d.startWidth + (d.startX - e.clientX), d.containerWidth);
+    d.latestWidth = next;
+    onWidthChange(next);
+  }
+
+  function finishDrag(e: PointerEvent<HTMLDivElement>) {
+    const d = dragRef.current;
+    if (!d || e.pointerId !== d.pointerId) return;
+    dragRef.current = null;
+    setDragging(false);
+    document.body.style.cursor = "";
+    document.body.style.userSelect = "";
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {}
+    onWidthCommit(d.latestWidth);
+  }
+
+  function stepWidth(el: HTMLElement, target: number) {
+    const next = clampThreadWidth(target, containerWidthOf(el));
+    onWidthChange(next);
+    onWidthCommit(next);
+  }
+
+  function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      stepWidth(e.currentTarget, width + 24);
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      stepWidth(e.currentTarget, width - 24);
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      stepWidth(e.currentTarget, DEFAULT_THREAD_WIDTH);
+    }
+  }
+
+  return (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="resize thread panel"
+      aria-valuemin={MIN_THREAD_WIDTH}
+      aria-valuemax={MAX_THREAD_WIDTH}
+      aria-valuenow={Math.round(width)}
+      tabIndex={0}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={finishDrag}
+      onPointerCancel={finishDrag}
+      onLostPointerCapture={finishDrag}
+      onKeyDown={onKeyDown}
+      onDoubleClick={(e) => stepWidth(e.currentTarget, DEFAULT_THREAD_WIDTH)}
+      className="group absolute inset-y-0 -left-1 z-20 hidden w-2 cursor-col-resize touch-none select-none md:flex md:justify-center"
+    >
+      <span
+        className={cn(
+          "h-full w-0.5 transition-colors",
+          dragging
+            ? "bg-accent"
+            : "bg-transparent group-hover:bg-accent/60 group-focus-visible:bg-accent",
+        )}
+      />
+    </div>
+  );
+}
 
 export default function ThreadPane({
   channel,
@@ -23,6 +162,13 @@ export default function ThreadPane({
   activeId,
   highlightedId,
   jumpTarget,
+  fullView,
+  width,
+  onWidthChange,
+  onWidthCommit,
+  onToggleFullView,
+  onBack,
+  backLabel,
   onSelect,
   onReact,
   onJumpTo,
@@ -53,6 +199,13 @@ export default function ThreadPane({
   activeId: number | null;
   highlightedId: number | null;
   jumpTarget?: { id: number; seq: number } | null;
+  fullView: boolean;
+  width: number;
+  onWidthChange: (width: number) => void;
+  onWidthCommit: (width: number) => void;
+  onToggleFullView: () => void;
+  onBack?: () => void;
+  backLabel?: string;
   onSelect: (msg: Message, anchor: HTMLElement) => void;
   onReact?: (msg: Message, reaction: Reaction) => void;
   onJumpTo: (id: number) => void;
@@ -72,17 +225,47 @@ export default function ThreadPane({
   return (
     <aside
       aria-label="thread"
-      className="flex w-80 shrink-0 flex-col border-l border-line bg-surface md:w-96 max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-30 max-md:w-full max-md:shadow-xl"
+      data-thread-mode={fullView ? "full" : "side"}
+      style={!fullView ? ({ "--thread-width": `${width}px` } as CSSProperties) : undefined}
+      className={cn(
+        "relative flex min-w-0 flex-col",
+        fullView
+          ? "flex-1 bg-bg"
+          : "w-80 shrink-0 border-l border-line bg-surface md:w-[var(--thread-width)] md:min-w-[280px] md:max-w-[calc(100%-320px)] max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-30 max-md:w-full max-md:shadow-xl",
+      )}
     >
+      {!fullView && (
+        <ThreadResizeHandle
+          width={width}
+          onWidthChange={onWidthChange}
+          onWidthCommit={onWidthCommit}
+        />
+      )}
+
       <div className="flex h-12 shrink-0 items-center gap-1.5 border-b border-line px-2 md:px-3">
-        <MessageSquare size={16} className="text-faint" />
+        {onBack && (
+          <IconButton label={backLabel ?? "back to threads"} size="sm" onClick={onBack}>
+            <ArrowLeft />
+          </IconButton>
+        )}
+        <MessageSquare size={16} className="shrink-0 text-faint" />
         <span className="truncate text-sm font-medium">thread</span>
-        <span className="text-xs tabular-nums text-faint">
+        <span className="shrink-0 text-xs tabular-nums text-faint">
           {replies.length} {replies.length === 1 ? "reply" : "replies"}
         </span>
-        <IconButton label="close thread" size="sm" className="ml-auto" onClick={onClose}>
-          <X />
-        </IconButton>
+        <div className="ml-auto flex shrink-0 items-center gap-0.5">
+          <IconButton
+            label={fullView ? "dock thread to side panel" : "expand thread to full view"}
+            size="sm"
+            className="max-md:hidden"
+            onClick={onToggleFullView}
+          >
+            {fullView ? <Minimize2 /> : <Maximize2 />}
+          </IconButton>
+          <IconButton label="close thread" size="sm" onClick={onClose}>
+            <X />
+          </IconButton>
+        </div>
       </div>
 
       <div

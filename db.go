@@ -155,6 +155,7 @@ func migrate(db *sql.DB) {
 	db.Exec(`ALTER TABLE messages ADD COLUMN reply_to_id INTEGER`)
 	db.Exec(`ALTER TABLE messages ADD COLUMN thread_root_id INTEGER`)
 	db.Exec(`CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_root_id, id)`)
+	db.Exec(`CREATE INDEX IF NOT EXISTS idx_messages_replies ON messages(channel_id, thread_root_id, id) WHERE thread_root_id IS NOT NULL`)
 	db.Exec(`CREATE INDEX IF NOT EXISTS idx_messages_user ON messages(user_id, id)`)
 	migrateSearch(db)
 	db.Exec(`ALTER TABLE channels ADD COLUMN permanent INTEGER NOT NULL DEFAULT 0`)
