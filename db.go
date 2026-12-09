@@ -15,6 +15,7 @@ type User struct {
 	CreatedAt int64  `json:"createdAt"`
 	Trusted   bool   `json:"trusted"`
 	Status    string `json:"status,omitempty"`
+	Inactive  bool   `json:"inactive,omitempty"`
 }
 
 type Channel struct {
@@ -61,11 +62,13 @@ func OpenDB(path string) *sql.DB {
 
 const schema = `
 CREATE TABLE IF NOT EXISTS users (
-	id         INTEGER PRIMARY KEY AUTOINCREMENT,
-	username   TEXT NOT NULL UNIQUE,
-	pass_hash  TEXT NOT NULL,
-	created_at INTEGER NOT NULL,
-	status     TEXT NOT NULL DEFAULT ''
+	id            INTEGER PRIMARY KEY AUTOINCREMENT,
+	username      TEXT NOT NULL UNIQUE,
+	pass_hash     TEXT NOT NULL,
+	created_at    INTEGER NOT NULL,
+	status        TEXT NOT NULL DEFAULT '',
+	last_login_at INTEGER NOT NULL DEFAULT 0,
+	inactive      INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS invites (
 	token      TEXT PRIMARY KEY,
@@ -161,6 +164,7 @@ func migrate(db *sql.DB) {
 	db.Exec(`ALTER TABLE channels ADD COLUMN permanent INTEGER NOT NULL DEFAULT 0`)
 	db.Exec(`ALTER TABLE channels ADD COLUMN topic TEXT NOT NULL DEFAULT ''`)
 	db.Exec(`ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT ''`)
+	migrateUsersInactivity(db)
 	db.Exec(`UPDATE channels SET permanent = 1 WHERE name = 'general' AND type IN ('text', 'voice')`)
 	for oldKey, newKey := range map[string]string{
 		"+1":    "👍",
@@ -238,5 +242,26 @@ func migrateSearch(db *sql.DB) {
 	}
 	if err := tx.Commit(); err != nil {
 		log.Fatalf("migrate search commit: %v", err)
+	}
+}
+
+func migrateUsersInactivity(db *sql.DB) {
+	db.Exec(`ALTER TABLE users ADD COLUMN last_login_at INTEGER NOT NULL DEFAULT 0`)
+	db.Exec(`ALTER TABLE users ADD COLUMN inactive INTEGER NOT NULL DEFAULT 0`)
+	now := time.Now().Unix()
+	sessionSec := int64(sessionTTL / time.Second)
+	_, err := db.Exec(`
+		UPDATE users
+		SET last_login_at = MAX(
+			created_at,
+			MIN(?, COALESCE((SELECT MAX(s.expires_at) - ? FROM sessions s WHERE s.user_id = users.id), 0)),
+			COALESCE((SELECT MAX(m.created_at) FROM messages m WHERE m.user_id = users.id), 0),
+			COALESCE((SELECT MAX(r.updated_at) FROM read_state r WHERE r.user_id = users.id), 0),
+			COALESCE((SELECT MAX(t.created_at) FROM bot_tokens t WHERE t.user_id = users.id), 0)
+		)
+		WHERE last_login_at = 0
+	`, now, sessionSec)
+	if err != nil {
+		log.Fatalf("migrate users inactivity: %v", err)
 	}
 }
