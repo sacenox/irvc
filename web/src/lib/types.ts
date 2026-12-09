@@ -71,6 +71,17 @@ export interface ThreadResponse {
   replies: Message[];
 }
 
+export interface ThreadItem {
+  message: Message;
+  channel: Channel;
+  lastReplyId: number;
+}
+
+export interface ThreadPage {
+  threads: ThreadItem[];
+  hasMore: boolean;
+}
+
 export type GroupMention = "everyone" | "here";
 
 export type MentionKind = "direct" | GroupMention;
