@@ -204,8 +204,76 @@ func (h *hub) sendTo(ev event, userIDs ...int64) {
 	}
 }
 
+func (h *hub) syncInactive(now time.Time) (int64, error) {
+	cutoff := now.Add(-inactivityTTL).Unix()
+	rows, err := h.db.Query(
+		`SELECT id, pass_hash FROM users
+		 WHERE inactive = 0 AND last_login_at > 0 AND last_login_at <= ?`,
+		cutoff,
+	)
+	if err != nil {
+		return 0, err
+	}
+	type candidate struct {
+		id    int64
+		isBot bool
+	}
+	var candidates []candidate
+	for rows.Next() {
+		var id int64
+		var passHash string
+		if err := rows.Scan(&id, &passHash); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		candidates = append(candidates, candidate{id: id, isBot: passHash == ""})
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	rows.Close()
+	if len(candidates) == 0 {
+		return 0, nil
+	}
+	nowUnix := now.Unix()
+	var marked int64
+	for _, c := range candidates {
+		if h.online(c.id) {
+			if c.isBot {
+				_, _ = h.db.Exec(`UPDATE users SET last_login_at = ? WHERE id = ? AND pass_hash = ''`, nowUnix, c.id)
+			}
+			continue
+		}
+		tx, err := h.db.Begin()
+		if err != nil {
+			return marked, err
+		}
+		res, err := tx.Exec(
+			`UPDATE users SET inactive = 1 WHERE id = ? AND inactive = 0 AND last_login_at > 0 AND last_login_at <= ?`,
+			c.id, cutoff,
+		)
+		if err != nil {
+			tx.Rollback()
+			return marked, err
+		}
+		n, _ := res.RowsAffected()
+		if n > 0 {
+			if _, err := tx.Exec(`DELETE FROM sessions WHERE user_id = ?`, c.id); err != nil {
+				tx.Rollback()
+				return marked, err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return marked, err
+		}
+		marked += n
+	}
+	return marked, nil
+}
+
 func (h *hub) roster() []userSummary {
-	rows, err := h.db.Query(`SELECT id, username, status FROM users ORDER BY username`)
+	rows, err := h.db.Query(`SELECT id, username, status, inactive FROM users ORDER BY username`)
 	if err != nil {
 		return nil
 	}
@@ -213,9 +281,11 @@ func (h *hub) roster() []userSummary {
 	users := []userSummary{}
 	for rows.Next() {
 		var u userSummary
-		if err := rows.Scan(&u.ID, &u.Username, &u.Status); err != nil {
+		var inactive int
+		if err := rows.Scan(&u.ID, &u.Username, &u.Status, &inactive); err != nil {
 			return users
 		}
+		u.Inactive = inactive != 0
 		users = append(users, u)
 	}
 	return users
@@ -257,6 +327,7 @@ func (h *hub) voiceUsers() map[string][]VoiceOccupant {
 }
 
 func (h *hub) broadcastPresence() {
+	_, _ = h.syncInactive(time.Now())
 	h.broadcast(event{
 		Type:   "presence",
 		Users:  h.users(),

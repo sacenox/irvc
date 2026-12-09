@@ -284,6 +284,9 @@
   .md a {
     @apply text-accent underline underline-offset-2;
   }
+  .md a.file-attachment {
+    @apply my-0.5 inline-flex max-w-full items-center gap-2 rounded-md border border-line bg-surface px-2.5 py-1 align-middle text-xs font-medium text-fg no-underline transition-colors hover:border-accent/60 hover:bg-raised;
+  }
   .md strong {
     @apply font-semibold text-fg;
   }

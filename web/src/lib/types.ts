@@ -4,12 +4,14 @@ export interface User {
   createdAt: number;
   trusted: boolean;
   status?: string;
+  inactive?: boolean;
 }
 
 export interface UserSummary {
   id: number;
   username: string;
   status?: string;
+  inactive?: boolean;
 }
 
 export interface Channel {

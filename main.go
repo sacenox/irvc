@@ -130,6 +130,8 @@ func runServer(cfg *Config, db *sql.DB) {
 		log.Fatalf("media dir: %v", err)
 	}
 	s := &Server{cfg: cfg, db: db, hub: newHub(db), previews: newPreviewer(cfg.MediaDir, false)}
+	_, _ = s.hub.syncInactive(time.Now())
+	go s.runInactivitySweep()
 
 	r := gin.Default()
 	loginLimiter := newRateLimiter(10, time.Minute)
@@ -187,6 +189,16 @@ func runServer(cfg *Config, db *sql.DB) {
 	log.Printf("irvc listening on %s", addr)
 	if err := r.Run(addr); err != nil {
 		log.Fatal(err)
+	}
+}
+
+func (s *Server) runInactivitySweep() {
+	ticker := time.NewTicker(inactivityCheck)
+	defer ticker.Stop()
+	for range ticker.C {
+		if n, err := s.hub.syncInactive(time.Now()); err == nil && n > 0 {
+			s.hub.broadcastPresence()
+		}
 	}
 }
 
