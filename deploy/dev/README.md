@@ -12,6 +12,11 @@ Host networking is used so LiveKit can advertise reachable ICE ports.
     cd deploy/dev
     podman-compose up -d --build
 
+When rebuilding after code changes, pass `--force-recreate` so Podman replaces
+the running container with the new image:
+
+    podman-compose up -d --build --force-recreate
+
 Open <http://localhost:8080>. Use `localhost`, not a LAN IP: session cookies
 are `Secure`, and browsers only accept those on `https` or `localhost`.
 
