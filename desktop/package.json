@@ -5,9 +5,9 @@
   "private": true,
   "main": "dist/main/main.js",
   "scripts": {
-    "postinstall": "node node_modules/electron/install.js",
-    "build": "tsc -p tsconfig.main.json && tsc -p tsconfig.renderer.json && node scripts/copy-assets.mjs",
-    "start": "npm run build && electron .",
+    "ensure-electron": "node scripts/ensure-electron.mjs",
+    "build": "tsc -p tsconfig.main.json && vite build",
+    "start": "npm run ensure-electron && npm run build && electron .",
     "dev": "npm run start",
     "typecheck": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
     "lint": "oxlint --deny-warnings src",
@@ -16,13 +16,23 @@
   },
   "dependencies": {
     "@fontsource-variable/figtree": "5.3.0",
-    "@fontsource-variable/jetbrains-mono": "5.3.0"
+    "@fontsource-variable/jetbrains-mono": "5.3.0",
+    "@irvc/ui": "*",
+    "lucide-react": "^1.55.0",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0"
   },
   "devDependencies": {
-    "@types/node": "26.6.5",
+    "@tailwindcss/vite": "^4.3.3",
+    "@types/node": "^26.6.5",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.2",
     "electron": "45.7.0",
-    "oxfmt": "0.72.0",
-    "oxlint": "1.87.0",
-    "typescript": "7.0.2"
+    "oxfmt": "^0.72.0",
+    "oxlint": "^1.87.0",
+    "tailwindcss": "^4.3.3",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.4"
   }
 }

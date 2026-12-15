@@ -6,26 +6,27 @@ backend:
 	go build -o irvc .
 
 frontend:
-	cd web && npm install && npm run build
+	npm install --workspace=@irvc/ui --workspace=irvc-web && npm run build -w irvc-web
 
 desktop:
-	cd desktop && npm install && npm run build
+	npm install --workspace=@irvc/ui --workspace=irvc-desktop && npm run ensure-electron -w irvc-desktop && npm run build -w irvc-desktop
 
 fmt:
-	goimports -w $$(find . -name '*.go' -not -path './web/node_modules/*' -not -path './desktop/node_modules/*')
-	cd web && npm run fmt && npm run lint
-	if [ -d desktop/node_modules ]; then cd desktop && npm run fmt && npm run lint; fi
+	goimports -w $$(find . -name '*.go' -not -path './node_modules/*' -not -path './packages/*/node_modules/*' -not -path './web/node_modules/*' -not -path './desktop/node_modules/*')
+	npm run fmt -w @irvc/ui && npm run lint -w @irvc/ui
+	npm run fmt -w irvc-web && npm run lint -w irvc-web
+	if [ -d node_modules/electron ] || [ -d desktop/node_modules ]; then npm run fmt -w irvc-desktop && npm run lint -w irvc-desktop; fi
 
 test:
 	go test ./...
-	cd web && npm run --if-present test
-	if [ -d desktop/node_modules ]; then cd desktop && npm run build && npm test; fi
+	npm run --if-present test -w irvc-web
+	if [ -d node_modules/electron ] || [ -d desktop/node_modules ]; then npm run build -w irvc-desktop && npm test -w irvc-desktop; fi
 
 check:
 	@unfmt="$$(gofmt -l .)"; if [ -n "$$unfmt" ]; then printf "unformatted Go files:\n%s\n" "$$unfmt" >&2; exit 1; fi
 	go vet ./...
 	go test -race ./...
-	cd web && npx tsc -p tsconfig.app.json --noEmit && npx tsc -p tsconfig.node.json --noEmit
-	cd web && npx oxlint --deny-warnings
-	if [ -d desktop/node_modules ]; then cd desktop && npm run typecheck && npm run lint; fi
+	npm run typecheck -w @irvc/ui && npm run lint -w @irvc/ui
+	npm run typecheck -w irvc-web && npm run lint -w irvc-web
+	if [ -d node_modules/electron ] || [ -d desktop/node_modules ]; then npm run typecheck -w irvc-desktop && npm run lint -w irvc-desktop; fi
 	python3 scripts/check_hygiene.py

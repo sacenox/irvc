@@ -10,16 +10,19 @@ RUN CGO_ENABLED=0 go build -trimpath -o /out/irvc .
 
 FROM docker.io/library/node:26-alpine AS web
 WORKDIR /src
-COPY web/package.json web/package-lock.json ./
-RUN npm ci
-COPY web/ ./
-RUN npm run build
+COPY package.json package-lock.json ./
+COPY packages/ui/package.json packages/ui/
+COPY web/package.json web/
+RUN npm ci --workspace=@irvc/ui --workspace=irvc-web
+COPY packages/ui/ packages/ui/
+COPY web/ web/
+RUN npm run build -w irvc-web
 
 FROM docker.io/library/alpine:3.21
 RUN apk add --no-cache ca-certificates sqlite && adduser -D -u 1000 irvc
 WORKDIR /app
 COPY --from=server /out/irvc /app/irvc
-COPY --from=web /src/dist /app/web/dist
+COPY --from=web /src/web/dist /app/web/dist
 RUN mkdir -p /data && chown irvc /data
 ENV IRVC_DB_PATH=/data/irvc.db \
     IRVC_MEDIA_DIR=/data/media

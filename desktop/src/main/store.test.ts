@@ -3,8 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
-import type { DesktopTheme } from "../shared/ipc";
-import { DesktopStore, resolveStatePath } from "./store";
+import { DesktopStore, normalizeHexColor, resolveStatePath } from "./store";
 
 const tempDirs: string[] = [];
 
@@ -32,6 +31,7 @@ describe("DesktopStore", () => {
     assert.deepEqual(state.servers, []);
     assert.equal(state.lastServerId, null);
     assert.equal(state.settings.keepServersConnected, false);
+    assert.equal(state.windowBackgroundColor, undefined);
   });
 
   it("deduplicates servers by origin and preserves custom labels unless explicitly replaced", () => {
@@ -60,7 +60,7 @@ describe("DesktopStore", () => {
     assert.equal(reloaded.getState().lastServerId, first.id);
   });
 
-  it("persists rename, remove, settings, bounds, and server themes atomically", () => {
+  it("persists rename, remove, settings, bounds, and window background color atomically", () => {
     const dir = makeTempDir();
     const statePath = path.join(dir, "state.json");
     const store = new DesktopStore(statePath);
@@ -71,23 +71,8 @@ describe("DesktopStore", () => {
     store.renameServer(a.id, "Local Dev");
     store.updateSettings({ keepServersConnected: true });
     store.saveWindowBounds({ width: 1280, height: 860, x: 40, y: 20 });
-
-    const customTheme: DesktopTheme = {
-      dark: true,
-      tokens: {
-        bg: "#101418",
-        surface: "#161c22",
-        raised: "#1e262e",
-        fg: "#e6edf3",
-        muted: "#8b949e",
-        faint: "#586069",
-        line: "#30363d",
-        accent: "#58a6ff",
-        accentFg: "#0d1117",
-        danger: "#f85149",
-      },
-    };
-    store.saveServerTheme(a.id, customTheme);
+    assert.equal(store.saveWindowBackgroundColor("#12A"), "#1122aa");
+    assert.equal(store.saveWindowBackgroundColor("not-a-color"), undefined);
 
     assert.equal(store.removeServer(b.id), true);
 
@@ -99,8 +84,14 @@ describe("DesktopStore", () => {
     assert.equal(state.lastServerId, a.id);
     assert.equal(state.settings.keepServersConnected, true);
     assert.deepEqual(state.windowBounds, { width: 1280, height: 860, x: 40, y: 20 });
-    assert.deepEqual(state.servers[0].theme, customTheme);
-    assert.deepEqual(state.lastTheme, customTheme);
+    assert.equal(state.windowBackgroundColor, "#1122aa");
+  });
+
+  it("normalizes valid hex colors and rejects invalid values", () => {
+    assert.equal(normalizeHexColor("#0B0906"), "#0b0906");
+    assert.equal(normalizeHexColor("  #abc  "), "#aabbcc");
+    assert.equal(normalizeHexColor("rgb(0, 0, 0)"), undefined);
+    assert.equal(normalizeHexColor("#12345"), undefined);
   });
 
   it("supports IRVC_DESKTOP_CONFIG_DIR override", () => {

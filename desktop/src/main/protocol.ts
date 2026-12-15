@@ -2,21 +2,26 @@ import fs from "node:fs";
 import path from "node:path";
 import { protocol } from "electron";
 
-export const SHELL_SCHEME = "irvc-shell";
-export const SHELL_ORIGIN = `${SHELL_SCHEME}://app`;
+export const APP_SCHEME = "irvc-app";
+export const APP_ORIGIN = `${APP_SCHEME}://app`;
 
 const MIME_TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
   ".woff2": "font/woff2",
+  ".woff": "font/woff",
   ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
 };
 
-export function registerShellScheme(): void {
+export function registerAppScheme(): void {
   protocol.registerSchemesAsPrivileged([
     {
-      scheme: SHELL_SCHEME,
+      scheme: APP_SCHEME,
       privileges: {
         standard: true,
         secure: true,
@@ -27,15 +32,15 @@ export function registerShellScheme(): void {
   ]);
 }
 
-export function shellUrl(fileName: string): string {
-  return `${SHELL_ORIGIN}/${fileName}`;
+export function appUrl(fileName: string): string {
+  return `${APP_ORIGIN}/${fileName}`;
 }
 
-export function handleShellProtocol(rendererDir: string): void {
+export function handleAppProtocol(rendererDir: string): void {
   const root = path.resolve(rendererDir);
   const rootPrefix = root + path.sep;
 
-  protocol.handle(SHELL_SCHEME, (request) => {
+  protocol.handle(APP_SCHEME, (request) => {
     let parsed: URL;
     try {
       parsed = new URL(request.url);
@@ -54,7 +59,7 @@ export function handleShellProtocol(rendererDir: string): void {
       return new Response("Bad Request", { status: 400 });
     }
 
-    const relative = decodedPath.replace(/^\/+/, "");
+    const relative = decodedPath.replace(/^\/+/, "") || "index.html";
     const resolved = path.resolve(root, relative);
     if (!resolved.startsWith(rootPrefix)) {
       return new Response("Forbidden", { status: 403 });
@@ -62,6 +67,10 @@ export function handleShellProtocol(rendererDir: string): void {
 
     let data: Buffer;
     try {
+      const stat = fs.statSync(resolved);
+      if (!stat.isFile()) {
+        return new Response("Not Found", { status: 404 });
+      }
       data = fs.readFileSync(resolved);
     } catch {
       return new Response("Not Found", { status: 404 });

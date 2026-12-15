@@ -1,5 +1,11 @@
 export type ParseServerResult =
-  | { ok: true; origin: string; targetUrl: string; defaultLabel: string }
+  | {
+      ok: true;
+      origin: string;
+      targetUrl: string;
+      defaultLabel: string;
+      inviteToken: string | null;
+    }
   | { ok: false; error: string };
 
 const NON_PORT_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:(?!\d+(?:$|[/?#]))/;
@@ -48,11 +54,20 @@ export function parseServerInput(raw: string): ParseServerResult {
     return { ok: false, error: "Server URLs with embedded credentials are not allowed." };
   }
 
+  let inviteToken: string | null = null;
+  if (parsed.pathname === "/join") {
+    const rawToken = parsed.searchParams.get("token")?.trim();
+    if (rawToken) {
+      inviteToken = rawToken;
+    }
+  }
+
   return {
     ok: true,
     origin: parsed.origin,
     targetUrl: parsed.href,
     defaultLabel: parsed.host,
+    inviteToken,
   };
 }
 

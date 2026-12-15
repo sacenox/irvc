@@ -10,6 +10,7 @@ describe("parseServerInput", () => {
       origin: "https://chat.example.com",
       targetUrl: "https://chat.example.com/",
       defaultLabel: "chat.example.com",
+      inviteToken: null,
     });
   });
 
@@ -19,6 +20,7 @@ describe("parseServerInput", () => {
       origin: "http://localhost:8080",
       targetUrl: "http://localhost:8080/",
       defaultLabel: "localhost:8080",
+      inviteToken: null,
     });
 
     assert.deepEqual(parseServerInput("127.0.0.1:8080/join?token=abc"), {
@@ -26,6 +28,7 @@ describe("parseServerInput", () => {
       origin: "http://127.0.0.1:8080",
       targetUrl: "http://127.0.0.1:8080/join?token=abc",
       defaultLabel: "127.0.0.1:8080",
+      inviteToken: "abc",
     });
 
     assert.deepEqual(parseServerInput("[::1]:9000"), {
@@ -33,17 +36,31 @@ describe("parseServerInput", () => {
       origin: "http://[::1]:9000",
       targetUrl: "http://[::1]:9000/",
       defaultLabel: "[::1]:9000",
+      inviteToken: null,
     });
   });
 
-  it("preserves explicit schemes and invite paths", () => {
-    const result = parseServerInput("  https://chat.example.com:8443/join?token=secret123  ");
-    assert.deepEqual(result, {
+  it("extracts inviteToken only for /join URLs with a non-empty token", () => {
+    const invite = parseServerInput("  https://chat.example.com:8443/join?token=secret123  ");
+    assert.deepEqual(invite, {
       ok: true,
       origin: "https://chat.example.com:8443",
       targetUrl: "https://chat.example.com:8443/join?token=secret123",
       defaultLabel: "chat.example.com:8443",
+      inviteToken: "secret123",
     });
+
+    const missing = parseServerInput("https://chat.example.com/join");
+    assert.equal(missing.ok, true);
+    if (missing.ok) assert.equal(missing.inviteToken, null);
+
+    const blank = parseServerInput("https://chat.example.com/join?token=%20%20");
+    assert.equal(blank.ok, true);
+    if (blank.ok) assert.equal(blank.inviteToken, null);
+
+    const wrongPath = parseServerInput("https://chat.example.com/other?token=secret123");
+    assert.equal(wrongPath.ok, true);
+    if (wrongPath.ok) assert.equal(wrongPath.inviteToken, null);
   });
 
   it("rejects empty input, unsupported schemes, and embedded credentials", () => {

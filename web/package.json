@@ -5,25 +5,19 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "typecheck": "tsc -p tsconfig.app.json --noEmit && tsc -p tsconfig.node.json --noEmit",
+    "build": "npm run typecheck && vite build",
     "preview": "vite preview",
-    "lint": "oxlint",
-    "schemes": "node scripts/schemes.mjs ../fruit src/lib/schemes.json",
-    "fmt": "oxfmt"
+    "lint": "oxlint --deny-warnings src",
+    "schemes": "node scripts/schemes.mjs ../fruit ../packages/ui/src/lib/schemes.json",
+    "fmt": "oxfmt src"
   },
   "dependencies": {
     "@fontsource-variable/figtree": "5.3.0",
     "@fontsource-variable/jetbrains-mono": "5.3.0",
-    "@ui-sdk/core": "0.1.0-beta.23",
-    "@ui-sdk/react": "0.1.0-beta.23",
-    "cn": "^0.4.0",
-    "livekit-client": "^2.22.4",
-    "lucide-react": "^1.55.0",
+    "@irvc/ui": "*",
     "react": "^19.3.0",
-    "react-dom": "^19.3.0",
-    "react-markdown": "^10.1.0",
-    "remark-breaks": "^4.0.0",
-    "remark-gfm": "^4.0.1"
+    "react-dom": "^19.3.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.3",

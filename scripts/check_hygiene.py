@@ -291,7 +291,15 @@ def main() -> int:
             for ln in scan_ts_comments(text):
                 errors.append(f"{rel}:{ln}: comment not allowed in TypeScript file")
 
-        if rel.startswith(("web/src/components/", "web/src/views/")):
+        if rel.startswith(
+            (
+                "web/src/components/",
+                "web/src/views/",
+                "packages/ui/src/components/",
+                "packages/ui/src/views/",
+                "desktop/src/renderer/",
+            )
+        ):
             for ln, line in enumerate(text.splitlines(), 1):
                 m = RAW_COLOR_RE.search(line)
                 if m:

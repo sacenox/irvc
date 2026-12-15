@@ -3,17 +3,33 @@ import fs from "node:fs";
 import path from "node:path";
 import type {
   DesktopSettings,
-  DesktopTheme,
+  DesktopState,
   PersistedState,
   SavedServer,
   WindowBounds,
 } from "../shared/ipc";
-import { parseSyncedTheme } from "./theme";
+
+const HEX_COLOR_RE = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+
+export function resolveConfigDir(defaultDir: string): string {
+  const override = process.env.IRVC_DESKTOP_CONFIG_DIR?.trim();
+  return override ? path.resolve(override) : defaultDir;
+}
 
 export function resolveStatePath(defaultDir: string): string {
-  const override = process.env.IRVC_DESKTOP_CONFIG_DIR?.trim();
-  const dir = override ? path.resolve(override) : defaultDir;
-  return path.join(dir, "state.json");
+  return path.join(resolveConfigDir(defaultDir), "state.json");
+}
+
+export function normalizeHexColor(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  const match = HEX_COLOR_RE.exec(trimmed);
+  if (!match) return undefined;
+  const hex = match[1].toLowerCase();
+  if (hex.length === 3) {
+    return `#${hex[0]}${hex[0]}${hex[1]}${hex[1]}${hex[2]}${hex[2]}`;
+  }
+  return `#${hex}`;
 }
 
 function emptyState(): PersistedState {
@@ -24,21 +40,13 @@ function emptyState(): PersistedState {
   };
 }
 
-function cloneTheme(theme: DesktopTheme | undefined): DesktopTheme | undefined {
-  if (!theme) return undefined;
-  return { dark: theme.dark, tokens: { ...theme.tokens } };
-}
-
 function cloneState(state: PersistedState): PersistedState {
   return {
-    servers: state.servers.map((s) => ({
-      ...s,
-      theme: cloneTheme(s.theme),
-    })),
+    servers: state.servers.map((s) => ({ ...s })),
     lastServerId: state.lastServerId,
     settings: { ...state.settings },
     windowBounds: state.windowBounds ? { ...state.windowBounds } : undefined,
-    lastTheme: cloneTheme(state.lastTheme),
+    windowBackgroundColor: state.windowBackgroundColor,
   };
 }
 
@@ -100,14 +108,12 @@ function parseState(raw: unknown): PersistedState {
         typeof entry.lastUsedAt === "number" && Number.isFinite(entry.lastUsedAt)
           ? entry.lastUsedAt
           : addedAt;
-      const theme = parseSyncedTheme(entry.theme) ?? undefined;
       servers.push({
         id: entry.id,
         origin: entry.origin,
         label: entry.label,
         addedAt,
         lastUsedAt,
-        theme,
       });
     }
   }
@@ -130,7 +136,7 @@ function parseState(raw: unknown): PersistedState {
     lastServerId,
     settings,
     windowBounds: sanitizeBounds(obj.windowBounds),
-    lastTheme: parseSyncedTheme(obj.lastTheme) ?? undefined,
+    windowBackgroundColor: normalizeHexColor(obj.windowBackgroundColor),
   };
 }
 
@@ -171,10 +177,18 @@ export class DesktopStore {
     return cloneState(this.state);
   }
 
+  getRendererState(): DesktopState {
+    return {
+      servers: this.state.servers.map((s) => ({ ...s })),
+      lastServerId: this.state.lastServerId,
+      settings: { ...this.state.settings },
+    };
+  }
+
   getServer(id: string): SavedServer | undefined {
     const found = this.state.servers.find((s) => s.id === id);
     if (!found) return undefined;
-    return { ...found, theme: cloneTheme(found.theme) };
+    return { ...found };
   }
 
   addOrTouchServer(origin: string, label?: string, defaultLabel?: string): SavedServer {
@@ -189,7 +203,7 @@ export class DesktopStore {
       }
       this.state.lastServerId = existing.id;
       this.save();
-      return { ...existing, theme: cloneTheme(existing.theme) };
+      return { ...existing };
     }
 
     const created: SavedServer = {
@@ -212,7 +226,7 @@ export class DesktopStore {
     if (!server) return null;
     server.label = trimmed;
     this.save();
-    return { ...server, theme: cloneTheme(server.theme) };
+    return { ...server };
   }
 
   removeServer(id: string): boolean {
@@ -258,14 +272,12 @@ export class DesktopStore {
     this.save();
   }
 
-  saveServerTheme(serverId: string, theme: DesktopTheme): void {
-    const copy = cloneTheme(theme);
-    if (!copy) return;
-    const server = this.state.servers.find((s) => s.id === serverId);
-    if (server) {
-      server.theme = copy;
-    }
-    this.state.lastTheme = cloneTheme(copy);
+  saveWindowBackgroundColor(color: string): string | undefined {
+    const clean = normalizeHexColor(color);
+    if (!clean) return undefined;
+    if (this.state.windowBackgroundColor === clean) return clean;
+    this.state.windowBackgroundColor = clean;
     this.save();
+    return clean;
   }
 }
