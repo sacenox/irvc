@@ -4,5 +4,8 @@ irvc
 *.db-shm
 *.db-wal
 media
+node_modules
+desktop
+packages/*/node_modules
 web/node_modules
 web/dist

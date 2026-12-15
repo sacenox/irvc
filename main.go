@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -17,11 +18,15 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+const currentAPIVersion = 1
+
 type Server struct {
-	cfg      *Config
-	db       *sql.DB
-	hub      *hub
-	previews *previewer
+	cfg          *Config
+	db           *sql.DB
+	hub          *hub
+	previews     *previewer
+	loginLimiter *rateLimiter
+	claimLimiter *rateLimiter
 }
 
 func usage(fs *flag.FlagSet) func() {
@@ -134,12 +139,45 @@ func runServer(cfg *Config, db *sql.DB) {
 	go s.runInactivitySweep()
 
 	r := gin.Default()
-	loginLimiter := newRateLimiter(10, time.Minute)
-	claimLimiter := newRateLimiter(10, time.Minute)
+	s.mountAPI(r)
+	serveFrontend(r)
 
-	api := r.Group("/api")
-	api.POST("/claim", s.rateLimited(claimLimiter), s.handleClaim)
-	api.POST("/login", s.rateLimited(loginLimiter), s.handleLogin)
+	addr := cfg.ListenAddr
+	log.Printf("irvc listening on %s", addr)
+	if err := r.Run(addr); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func apiHeadersMiddleware(c *gin.Context) {
+	c.Header("X-IRVC-API-Version", strconv.Itoa(currentAPIVersion))
+	c.Header("Access-Control-Allow-Origin", "*")
+	c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+	c.Header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-IRVC-Auth")
+	c.Header("Access-Control-Expose-Headers", "X-IRVC-API-Version")
+	c.Header("Access-Control-Max-Age", "86400")
+	if c.Request.Method == http.MethodOptions {
+		c.AbortWithStatus(http.StatusNoContent)
+		return
+	}
+	c.Next()
+}
+
+func (s *Server) handleInfo(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"apiVersion": currentAPIVersion})
+}
+
+func (s *Server) registerAPIRoutes(api *gin.RouterGroup) {
+	if s.loginLimiter == nil {
+		s.loginLimiter = newRateLimiter(10, time.Minute)
+	}
+	if s.claimLimiter == nil {
+		s.claimLimiter = newRateLimiter(10, time.Minute)
+	}
+
+	api.GET("/info", s.handleInfo)
+	api.POST("/claim", s.rateLimited(s.claimLimiter), s.handleClaim)
+	api.POST("/login", s.rateLimited(s.loginLimiter), s.handleLogin)
 	api.GET("/invites/:token", s.handleInviteInfo)
 
 	authed := api.Group("", s.requireAuth)
@@ -182,14 +220,12 @@ func runServer(cfg *Config, db *sql.DB) {
 	authed.POST("/upload", s.handleUpload)
 	authed.GET("/media/:name", s.handleMedia)
 	authed.GET("/ws", s.handleWS)
+}
 
-	serveFrontend(r)
-
-	addr := cfg.ListenAddr
-	log.Printf("irvc listening on %s", addr)
-	if err := r.Run(addr); err != nil {
-		log.Fatal(err)
-	}
+func (s *Server) mountAPI(r *gin.Engine) {
+	s.registerAPIRoutes(r.Group("/api/v1", apiHeadersMiddleware))
+	s.registerAPIRoutes(r.Group("/api", apiHeadersMiddleware))
+	r.OPTIONS("/api/*path", apiHeadersMiddleware)
 }
 
 func (s *Server) runInactivitySweep() {

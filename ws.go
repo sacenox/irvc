@@ -338,6 +338,9 @@ func (h *hub) broadcastPresence() {
 }
 
 func checkOrigin(r *http.Request) bool {
+	if r.Header.Get("Authorization") != "" {
+		return true
+	}
 	origin := r.Header.Get("Origin")
 	if origin == "" {
 		return true

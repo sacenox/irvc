@@ -1,45 +1,30 @@
-import { useEffect, useState } from "react";
-import { useSettings } from "./lib/settings";
-import { Spinner } from "./ui";
-import { api } from "./lib/api";
-import type { User } from "./lib/types";
-import Join from "./views/Join";
-import Login from "./views/Login";
-import Chat from "./views/Chat";
+import { useState } from "react";
+import { ServerApp, createServerClient } from "@irvc/ui";
+
+const client = createServerClient({
+  serverId: "web",
+  origin: "",
+  authMode: "cookie",
+  enableBuildReload: true,
+  enableDocumentTitle: true,
+});
+
+function readInviteToken(): string | null {
+  if (window.location.pathname !== "/join") return null;
+  return new URLSearchParams(window.location.search).get("token") ?? "";
+}
 
 export default function App() {
-  const [user, setUser] = useState<User | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [showJoin, setShowJoin] = useState(window.location.pathname === "/join");
-  useSettings();
+  const [inviteToken, setInviteToken] = useState<string | null>(readInviteToken);
 
-  useEffect(() => {
-    api<User>("/me")
-      .then(setUser)
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, []);
-
-  if (loading) {
-    return (
-      <div className="flex min-h-dvh items-center justify-center bg-bg">
-        <Spinner />
-      </div>
-    );
-  }
-  if (!user && showJoin) {
-    return (
-      <Join
-        onJoin={(u) => {
-          window.history.replaceState(null, "", "/");
-          setShowJoin(false);
-          setUser(u);
-        }}
-      />
-    );
-  }
-  if (!user) {
-    return <Login onLogin={setUser} />;
-  }
-  return <Chat user={user} onLogout={() => setUser(null)} />;
+  return (
+    <ServerApp
+      client={client}
+      initialInviteToken={inviteToken}
+      onInviteConsumed={() => {
+        window.history.replaceState(null, "", "/");
+        setInviteToken(null);
+      }}
+    />
+  );
 }

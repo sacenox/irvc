@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      (function () {
+        try {
+          var s = JSON.parse(localStorage.getItem("irvc.settings")) || {};
+          var root = document.documentElement.style;
+          var legacySizes = { default: 16, normal: 17, large: 19 };
+          var sz =
+            typeof s.fontSize === "number" && isFinite(s.fontSize)
+              ? Math.min(22, Math.max(13, Math.round(s.fontSize)))
+              : Object.prototype.hasOwnProperty.call(legacySizes, s.fontSize)
+                ? legacySizes[s.fontSize]
+                : 17;
+          root.fontSize = sz + "px";
+          var ui = {
+            figtree: '"Figtree Variable", "Figtree", ui-sans-serif, system-ui, sans-serif',
+            system:
+              'ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+            "jetbrains-mono":
+              '"JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+            "system-mono":
+              'ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace',
+          };
+          var mono = {
+            "jetbrains-mono": ui["jetbrains-mono"],
+            "system-mono": ui["system-mono"],
+          };
+          if (ui[s.font]) root.setProperty("--ui-font", ui[s.font]);
+          if (mono[s.monoFont]) root.setProperty("--mono-font", mono[s.monoFont]);
+          var rawTheme = localStorage.getItem("irvc.theme");
+          var preset = "nicotine";
+          var mode =
+            window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
+              ? "dark"
+              : "light";
+          var tp = null;
+          if (rawTheme === "light" || rawTheme === "dark") {
+            mode = rawTheme;
+          } else if (rawTheme === "tuxedo") {
+            preset = "tuxedo";
+          } else if (rawTheme) {
+            try {
+              tp = JSON.parse(rawTheme);
+              if (tp && (tp.preset === "nicotine" || tp.preset === "tuxedo" || tp.preset === "custom")) {
+                preset = tp.preset;
+              }
+              if (tp && (tp.mode === "light" || tp.mode === "dark")) {
+                mode = tp.mode;
+              }
+            } catch (e) {}
+          }
+          document.documentElement.classList.toggle("dark", mode === "dark");
+          var palettes = {
+            nicotine: { light: ["#f6efe2", "#4a3418"], dark: ["#0b0906", "#d8b98f"] },
+            tuxedo: { light: ["#ffffff", "#141414"], dark: ["#000000", "#e8e8e8"] },
+          };
+          var base = preset === "tuxedo" ? palettes.tuxedo[mode] : palettes.nicotine[mode];
+          var ov =
+            preset === "custom" && tp && tp.overrides && tp.overrides[mode]
+              ? tp.overrides[mode]
+              : null;
+          root.setProperty("--bg", (ov && typeof ov.bg === "string" && ov.bg) || base[0]);
+          root.setProperty("--fg", (ov && typeof ov.fg === "string" && ov.fg) || base[1]);
+        } catch (e) {}
+      })();
+    </script>
+    <title>irvc</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/renderer/main.tsx"></script>
+  </body>
+</html>

@@ -19,17 +19,18 @@ import (
 )
 
 const (
-	cookieName      = "irvc_session"
-	sessionTTL      = 30 * 24 * time.Hour
-	inactivityTTL   = 28 * 24 * time.Hour
-	inactivityCheck = time.Hour
-	inviteTTL       = 14 * 24 * time.Hour
-	argonTime       = 1
-	argonMemory     = 64 * 1024
-	argonThreads    = 4
-	argonKeyLen     = 32
-	minPassword     = 8
-	maxMessageLen   = 40000
+	cookieName         = "irvc_session"
+	sessionTokenPrefix = "irvc_s_"
+	sessionTTL         = 30 * 24 * time.Hour
+	inactivityTTL      = 28 * 24 * time.Hour
+	inactivityCheck    = time.Hour
+	inviteTTL          = 14 * 24 * time.Hour
+	argonTime          = 1
+	argonMemory        = 64 * 1024
+	argonThreads       = 4
+	argonKeyLen        = 32
+	minPassword        = 8
+	maxMessageLen      = 40000
 )
 
 func randToken() string {
@@ -82,25 +83,70 @@ func (s *Server) verifyToken(signed string) (string, bool) {
 	return token, true
 }
 
-func (s *Server) setSession(c *gin.Context, userID int64) error {
+func wantsBearerAuth(c *gin.Context) bool {
+	return strings.EqualFold(strings.TrimSpace(c.GetHeader("X-IRVC-Auth")), "bearer")
+}
+
+type authResponse struct {
+	User
+	Token string `json:"token"`
+}
+
+func (s *Server) createSession(userID int64) (string, error) {
 	token := randToken()
 	expires := time.Now().Add(sessionTTL)
 	if _, err := s.db.Exec(
 		`INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)`,
 		token, userID, expires.Unix(),
 	); err != nil {
+		return "", err
+	}
+	return s.sign(token), nil
+}
+
+func (s *Server) setSession(c *gin.Context, userID int64) error {
+	signed, err := s.createSession(userID)
+	if err != nil {
 		return err
 	}
 	http.SetCookie(c.Writer, &http.Cookie{
 		Name:     cookieName,
-		Value:    s.sign(token),
+		Value:    signed,
 		Path:     "/",
-		Expires:  expires,
+		Expires:  time.Now().Add(sessionTTL),
 		HttpOnly: true,
 		Secure:   true,
 		SameSite: http.SameSiteLaxMode,
 	})
 	return nil
+}
+
+func (s *Server) sessionUser(id string) (User, bool) {
+	var u User
+	var inactive int
+	err := s.db.QueryRow(
+		`SELECT u.id, u.username, u.created_at, u.status, u.inactive FROM sessions s JOIN users u ON u.id = s.user_id
+		 WHERE s.id = ? AND s.expires_at > ? AND u.inactive = 0`,
+		id, time.Now().Unix(),
+	).Scan(&u.ID, &u.Username, &u.CreatedAt, &u.Status, &inactive)
+	if err != nil {
+		return User{}, false
+	}
+	u.Inactive = inactive != 0
+	u.Trusted = s.cfg.trusted(u.Username)
+	return u, true
+}
+
+func (s *Server) bearerSessionID(header string) (string, bool) {
+	token, ok := strings.CutPrefix(header, "Bearer ")
+	if !ok {
+		return "", false
+	}
+	signed, ok := strings.CutPrefix(strings.TrimSpace(token), sessionTokenPrefix)
+	if !ok {
+		return "", false
+	}
+	return s.verifyToken(signed)
 }
 
 func (s *Server) currentUser(c *gin.Context) (User, bool) {
@@ -115,19 +161,7 @@ func (s *Server) currentUser(c *gin.Context) (User, bool) {
 	if !ok {
 		return User{}, false
 	}
-	var u User
-	var inactive int
-	err = s.db.QueryRow(
-		`SELECT u.id, u.username, u.created_at, u.status, u.inactive FROM sessions s JOIN users u ON u.id = s.user_id
-		 WHERE s.id = ? AND s.expires_at > ? AND u.inactive = 0`,
-		token, time.Now().Unix(),
-	).Scan(&u.ID, &u.Username, &u.CreatedAt, &u.Status, &inactive)
-	if err != nil {
-		return User{}, false
-	}
-	u.Inactive = inactive != 0
-	u.Trusted = s.cfg.trusted(u.Username)
-	return u, true
+	return s.sessionUser(token)
 }
 
 func (s *Server) requireAuth(c *gin.Context) {
@@ -175,19 +209,38 @@ func (s *Server) handleLogin(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
 	}
-	if err := s.setSession(c, u.ID); err != nil {
+	u.Inactive = false
+	u.Trusted = s.cfg.trusted(u.Username)
+	var token string
+	if wantsBearerAuth(c) {
+		signed, err := s.createSession(u.ID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "session"})
+			return
+		}
+		token = sessionTokenPrefix + signed
+	} else if err := s.setSession(c, u.ID); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "session"})
 		return
 	}
-	u.Inactive = false
-	u.Trusted = s.cfg.trusted(u.Username)
 	if inactive != 0 && s.hub != nil {
 		s.hub.broadcastPresence()
+	}
+	if token != "" {
+		c.JSON(http.StatusOK, authResponse{User: u, Token: token})
+		return
 	}
 	c.JSON(http.StatusOK, u)
 }
 
 func (s *Server) handleLogout(c *gin.Context) {
+	if auth := c.GetHeader("Authorization"); auth != "" {
+		if id, ok := s.bearerSessionID(auth); ok {
+			s.db.Exec(`DELETE FROM sessions WHERE id = ?`, id)
+		}
+		c.Status(http.StatusNoContent)
+		return
+	}
 	if cookie, err := c.Cookie(cookieName); err == nil {
 		if token, ok := s.verifyToken(cookie); ok {
 			s.db.Exec(`DELETE FROM sessions WHERE id = ?`, token)
@@ -329,14 +382,27 @@ func (s *Server) handleClaim(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
 	}
-	if err := s.setSession(c, userID); err != nil {
+	u := User{ID: userID, Username: req.Username, CreatedAt: now, Trusted: s.cfg.trusted(req.Username)}
+	var token string
+	if wantsBearerAuth(c) {
+		signed, err := s.createSession(userID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "session"})
+			return
+		}
+		token = sessionTokenPrefix + signed
+	} else if err := s.setSession(c, userID); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "session"})
 		return
 	}
 	if s.hub != nil {
 		s.hub.broadcastPresence()
 	}
-	c.JSON(http.StatusOK, User{ID: userID, Username: req.Username, CreatedAt: now, Trusted: s.cfg.trusted(req.Username)})
+	if token != "" {
+		c.JSON(http.StatusOK, authResponse{User: u, Token: token})
+		return
+	}
+	c.JSON(http.StatusOK, u)
 }
 
 func (s *Server) handleInviteInfo(c *gin.Context) {

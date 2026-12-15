@@ -1,0 +1,5 @@
+{
+  "name": "irvc-workspace",
+  "private": true,
+  "workspaces": ["packages/ui", "web", "desktop"]
+}
