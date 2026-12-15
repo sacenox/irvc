@@ -7,6 +7,8 @@
 # Node
 node_modules/
 web/dist/
+desktop/dist/
+desktop/release/
 
 # Env
 .env

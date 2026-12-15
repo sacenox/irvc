@@ -48,6 +48,9 @@ func createBotToken(db *sql.DB, username string) (string, error) {
 	}
 
 	token := botTokenPrefix + randToken()
+	for strings.HasPrefix(token, sessionTokenPrefix) {
+		token = botTokenPrefix + randToken()
+	}
 	if _, err := tx.Exec(
 		`INSERT INTO bot_tokens (user_id, token_hash, created_at) VALUES (?, ?, ?)`,
 		userID, hashBotToken(token), now,
@@ -113,6 +116,13 @@ func (s *Server) bearerUser(header string) (User, bool) {
 	token = strings.TrimSpace(token)
 	if token == "" {
 		return User{}, false
+	}
+	if signed, ok := strings.CutPrefix(token, sessionTokenPrefix); ok {
+		id, ok := s.verifyToken(signed)
+		if !ok {
+			return User{}, false
+		}
+		return s.sessionUser(id)
 	}
 	var u User
 	var lastLoginAt int64
