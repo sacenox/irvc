@@ -7,6 +7,9 @@ import { defaultTheme, toWindowBackgroundColor } from "./theme";
 import { ViewManager } from "./views";
 
 registerShellScheme();
+if (process.platform === "linux") {
+  app.setDesktopName("irvc.desktop");
+}
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -34,6 +37,7 @@ function createMainWindow(store: DesktopStore): void {
     minWidth: 640,
     minHeight: 480,
     title: "irvc",
+    icon: path.resolve(__dirname, "..", "assets", "icon.png"),
     backgroundColor: toWindowBackgroundColor(initialTheme.tokens.bg, initialTheme.dark),
     autoHideMenuBar: true,
   });

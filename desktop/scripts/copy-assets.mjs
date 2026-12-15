@@ -29,3 +29,8 @@ for (const { pkg, out } of fontPackages) {
   fs.copyFileSync(path.join(pkgDir, "index.css"), path.join(outDir, "index.css"));
   fs.cpSync(path.join(pkgDir, "files"), path.join(outDir, "files"), { recursive: true });
 }
+
+const srcAssetsDir = path.join(rootDir, "assets");
+const distAssetsDir = path.join(rootDir, "dist", "assets");
+fs.mkdirSync(distAssetsDir, { recursive: true });
+fs.cpSync(srcAssetsDir, distAssetsDir, { recursive: true });
