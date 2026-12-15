@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>irvc - Settings</title>
+    <link rel="stylesheet" href="./tokens.css" />
+    <link rel="stylesheet" href="./settings.css" />
+  </head>
+  <body>
+    <main class="page">
+      <div class="page-wide">
+        <h1 class="page-title">Desktop settings</h1>
+
+        <section class="setting-block">
+          <div class="setting-row">
+            <div class="setting-copy">
+              <label class="setting-name" for="keep-connected">
+                Keep background servers connected
+              </label>
+              <p class="setting-desc">
+                When off, switching to another server disconnects inactive servers to save memory
+                and server resources. When on, all saved servers stay connected for instant
+                switching and live unread badges.
+              </p>
+            </div>
+            <label class="switch">
+              <input id="keep-connected" type="checkbox" />
+              <span class="switch-track"></span>
+            </label>
+          </div>
+        </section>
+
+        <section id="servers-section" class="section hidden">
+          <h2 class="section-title">Saved servers</h2>
+          <div id="servers-list" class="manage-list"></div>
+        </section>
+
+        <section class="section">
+          <h2 class="section-title">Keyboard shortcuts</h2>
+          <div class="shortcuts-table">
+            <div class="shortcut-row">
+              <span class="shortcut-action">Switch to server 1 to 9</span>
+              <span class="shortcut-keys"
+                ><kbd>Ctrl+1</kbd> <span class="shortcut-sep">..</span> <kbd>Ctrl+9</kbd></span
+              >
+            </div>
+            <div class="shortcut-row">
+              <span class="shortcut-action">Connect to server</span>
+              <span class="shortcut-keys"><kbd>Ctrl+Shift+N</kbd></span>
+            </div>
+            <div class="shortcut-row">
+              <span class="shortcut-action">Desktop settings</span>
+              <span class="shortcut-keys"><kbd>Ctrl+Shift+,</kbd></span>
+            </div>
+            <div class="shortcut-row">
+              <span class="shortcut-action">Reload active server</span>
+              <span class="shortcut-keys"
+                ><kbd>Ctrl+R</kbd> <span class="shortcut-sep">/</span> <kbd>F5</kbd></span
+              >
+            </div>
+            <div class="shortcut-row">
+              <span class="shortcut-action">Toggle DevTools</span>
+              <span class="shortcut-keys"><kbd>Ctrl+Shift+I</kbd></span>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+    <script type="module" src="./settings.js"></script>
+  </body>
+</html>

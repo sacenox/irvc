@@ -1,0 +1,22 @@
+.error-url {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--surface);
+  font-size: 13.5px;
+  color: var(--fg);
+  word-break: break-all;
+}
+
+.error-detail {
+  margin: 0 0 24px;
+  font-size: 14px;
+  color: var(--danger);
+}
+
+.error-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
