@@ -10,7 +10,7 @@ export default function Toasts() {
           <ToastTitle className="min-w-0 flex-1" />
           <ToastClose
             aria-label="dismiss notification"
-            className="inline-flex size-4 shrink-0 items-center justify-center rounded opacity-70 transition-opacity hover:opacity-100"
+            className="-mr-1 inline-flex size-5 shrink-0 items-center justify-center rounded text-muted transition-colors hover:bg-surface hover:text-fg"
           >
             <X size={12} aria-hidden="true" />
           </ToastClose>
