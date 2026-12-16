@@ -6,10 +6,12 @@ import type { User } from "../lib/types";
 
 export default function Login({
   onLogin,
+  onRecover,
   active = true,
   serverLabel,
 }: {
   onLogin: (u: User) => void;
+  onRecover?: () => void;
   active?: boolean;
   serverLabel?: string;
 }) {
@@ -65,6 +67,18 @@ export default function Login({
       <Button variant="primary" size="lg" type="submit" disabled={busy} className="w-full">
         {busy ? "entering…" : "enter"}
       </Button>
+      {onRecover && (
+        <div className="pt-1 text-center">
+          <button
+            type="button"
+            onClick={onRecover}
+            disabled={busy}
+            className="text-xs text-muted transition-colors hover:text-fg disabled:opacity-50"
+          >
+            recover account
+          </button>
+        </div>
+      )}
     </AuthShell>
   );
 }
