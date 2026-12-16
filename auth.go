@@ -211,6 +211,10 @@ func (s *Server) handleLogin(c *gin.Context) {
 	}
 	u.Inactive = false
 	u.Trusted = s.cfg.trusted(u.Username)
+	s.finishAuth(c, u, inactive != 0)
+}
+
+func (s *Server) finishAuth(c *gin.Context, u User, broadcastPresence bool) {
 	var token string
 	if wantsBearerAuth(c) {
 		signed, err := s.createSession(u.ID)
@@ -223,7 +227,7 @@ func (s *Server) handleLogin(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "session"})
 		return
 	}
-	if inactive != 0 && s.hub != nil {
+	if broadcastPresence && s.hub != nil {
 		s.hub.broadcastPresence()
 	}
 	if token != "" {
@@ -383,26 +387,7 @@ func (s *Server) handleClaim(c *gin.Context) {
 		return
 	}
 	u := User{ID: userID, Username: req.Username, CreatedAt: now, Trusted: s.cfg.trusted(req.Username)}
-	var token string
-	if wantsBearerAuth(c) {
-		signed, err := s.createSession(userID)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "session"})
-			return
-		}
-		token = sessionTokenPrefix + signed
-	} else if err := s.setSession(c, userID); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "session"})
-		return
-	}
-	if s.hub != nil {
-		s.hub.broadcastPresence()
-	}
-	if token != "" {
-		c.JSON(http.StatusOK, authResponse{User: u, Token: token})
-		return
-	}
-	c.JSON(http.StatusOK, u)
+	s.finishAuth(c, u, true)
 }
 
 func (s *Server) handleInviteInfo(c *gin.Context) {

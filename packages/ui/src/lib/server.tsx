@@ -57,7 +57,10 @@ export function createServerClient(options: ServerClientOptions): ServerClient {
     const isAuthExchange =
       options.authMode === "bearer" &&
       method === "POST" &&
-      (path === "/login" || path === "/claim");
+      (path === "/login" ||
+        path === "/claim" ||
+        path === "/recover/code" ||
+        path === "/recover/email/confirm");
     const isBearerLogout = options.authMode === "bearer" && method === "POST" && path === "/logout";
 
     const headers = new Headers(init?.headers);

@@ -33,14 +33,16 @@ The same 48 seconds as a video you can pause: [docs/showcase.mp4](docs/showcase.
   own colors for every role, UI and code font choices, and a 13px to 22px text
   size slider.
 - **Accounts.** Invite only. Each invite link works once and expires in 14
-  days. Bot accounts can be created via the CLI with bearer tokens. Accounts
-  that have not logged in for 4 weeks are marked inactive and hidden from the
-  people list until they log in again. An optional list of trusted users limits
-  who creates and deletes channels and manages uploaded custom emojis.
+  days. Bot accounts can be created via the CLI with bearer tokens. Every user
+  can generate a single-use recovery code in server settings, and optionally
+  add a recovery email when Resend is configured. Accounts that have not logged
+  in for 4 weeks are marked inactive and hidden from the people list until they
+  log in again. An optional list of trusted users limits who creates and
+  deletes channels and manages uploaded custom emojis.
 
-It is built for a handful of friends on one small server. There is no email and
-no federation, and video calls are 1-on-1 only. A forgotten password is reset
-by hand in the database.
+It is built for a handful of friends on one small server. There is no
+federation, and video calls are 1-on-1 only. Email is optional and used
+strictly for account recovery.
 
 ## Quick start
 
@@ -198,14 +200,20 @@ irvc reads its configuration from the environment.
 | `IRVC_LIVEKIT_API_KEY` | none | Must match a key in `livekit.yaml`. |
 | `IRVC_LIVEKIT_SECRET` | none | Must match that key's secret. |
 | `IRVC_GIPHY_API_KEY` | none | Turns on `/gif` and the gif picker. |
+| `IRVC_RESEND_API_KEY` | none | Resend API key. Together with `IRVC_EMAIL_FROM`, enables optional email account recovery. |
+| `IRVC_EMAIL_FROM` | none | Sender address for account recovery emails (for example `irvc <noreply@mail.example.com>`). |
 | `IRVC_TRUSTED_USERS` | none | Comma-separated usernames. Only they create and delete channels and upload or delete custom emojis. Unset means everyone can. |
 
-Voice and video are off until the three LiveKit variables are set.
+Voice and video are off until the three LiveKit variables are set. Email
+account recovery stays off and hidden in the UI until both
+`IRVC_RESEND_API_KEY` and `IRVC_EMAIL_FROM` are set; recovery codes remain
+available regardless.
 
 The address (`--listen`), database (`--db`), media directory (`--media-dir`),
 emoji directory (`--emoji-dir`), custom emoji toggle (`--custom-emojis`),
-upload size (`--max-upload`), and LiveKit URL (`--livekit-url`) also have
-flags. Run `./irvc --help` for flags and CLI commands (`invite`, `bot`).
+upload size (`--max-upload`), LiveKit URL (`--livekit-url`), and recovery
+sender address (`--email-from`) also have flags. Run `./irvc --help` for flags
+and CLI commands (`invite`, `bot`, `email`).
 
 ## Development
 

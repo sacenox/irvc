@@ -19,6 +19,8 @@ type Config struct {
 	CustomEmojis  bool
 	MaxUpload     int64
 	GiphyKey      string
+	ResendAPIKey  string
+	EmailFrom     string
 	TrustedUsers  []string
 }
 
@@ -35,8 +37,14 @@ func LoadConfig() *Config {
 		CustomEmojis:  envBool("IRVC_CUSTOM_EMOJIS", true),
 		MaxUpload:     envInt("IRVC_MAX_UPLOAD", 8<<20),
 		GiphyKey:      os.Getenv("IRVC_GIPHY_API_KEY"),
+		ResendAPIKey:  strings.TrimSpace(os.Getenv("IRVC_RESEND_API_KEY")),
+		EmailFrom:     strings.TrimSpace(env("IRVC_EMAIL_FROM", "")),
 		TrustedUsers:  envList("IRVC_TRUSTED_USERS"),
 	}
+}
+
+func (c *Config) emailEnabled() bool {
+	return strings.TrimSpace(c.ResendAPIKey) != "" && strings.TrimSpace(c.EmailFrom) != ""
 }
 
 func (c *Config) trusted(username string) bool {

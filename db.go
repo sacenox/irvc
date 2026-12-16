@@ -62,13 +62,23 @@ func OpenDB(path string) *sql.DB {
 
 const schema = `
 CREATE TABLE IF NOT EXISTS users (
-	id            INTEGER PRIMARY KEY AUTOINCREMENT,
-	username      TEXT NOT NULL UNIQUE,
-	pass_hash     TEXT NOT NULL,
-	created_at    INTEGER NOT NULL,
-	status        TEXT NOT NULL DEFAULT '',
-	last_login_at INTEGER NOT NULL DEFAULT 0,
-	inactive      INTEGER NOT NULL DEFAULT 0
+	id                       INTEGER PRIMARY KEY AUTOINCREMENT,
+	username                 TEXT NOT NULL UNIQUE,
+	pass_hash                TEXT NOT NULL,
+	created_at               INTEGER NOT NULL,
+	status                   TEXT NOT NULL DEFAULT '',
+	last_login_at            INTEGER NOT NULL DEFAULT 0,
+	inactive                 INTEGER NOT NULL DEFAULT 0,
+	recovery_email           TEXT NOT NULL DEFAULT '',
+	recovery_code_hash       TEXT NOT NULL DEFAULT '',
+	recovery_code_created_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS recovery_tokens (
+	token_hash TEXT PRIMARY KEY,
+	user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	expires_at INTEGER NOT NULL,
+	created_at INTEGER NOT NULL,
+	used_at    INTEGER
 );
 CREATE TABLE IF NOT EXISTS invites (
 	token      TEXT PRIMARY KEY,
@@ -145,6 +155,7 @@ CREATE TABLE IF NOT EXISTS emojis (
 CREATE INDEX IF NOT EXISTS idx_mentions_user ON mentions(user_id, message_id);
 CREATE INDEX IF NOT EXISTS idx_messages_channel ON messages(channel_id, id);
 CREATE INDEX IF NOT EXISTS idx_pins_channel ON pins(channel_id, message_id);
+CREATE INDEX IF NOT EXISTS idx_recovery_tokens_user ON recovery_tokens(user_id, created_at);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_channels_dm ON channels(name) WHERE type = 'dm';
 CREATE UNIQUE INDEX IF NOT EXISTS idx_channels_name ON channels(type, name) WHERE type != 'dm';
 `
@@ -164,6 +175,10 @@ func migrate(db *sql.DB) {
 	db.Exec(`ALTER TABLE channels ADD COLUMN permanent INTEGER NOT NULL DEFAULT 0`)
 	db.Exec(`ALTER TABLE channels ADD COLUMN topic TEXT NOT NULL DEFAULT ''`)
 	db.Exec(`ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT ''`)
+	db.Exec(`ALTER TABLE users ADD COLUMN recovery_email TEXT NOT NULL DEFAULT ''`)
+	db.Exec(`ALTER TABLE users ADD COLUMN recovery_code_hash TEXT NOT NULL DEFAULT ''`)
+	db.Exec(`ALTER TABLE users ADD COLUMN recovery_code_created_at INTEGER NOT NULL DEFAULT 0`)
+	db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_recovery_email ON users(recovery_email) WHERE recovery_email != ''`)
 	migrateUsersInactivity(db)
 	db.Exec(`UPDATE channels SET permanent = 1 WHERE name = 'general' AND type IN ('text', 'voice')`)
 	for oldKey, newKey := range map[string]string{

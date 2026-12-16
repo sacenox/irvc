@@ -5,6 +5,7 @@ import type { User } from "./lib/types";
 import Chat from "./views/Chat";
 import Join from "./views/Join";
 import Login from "./views/Login";
+import Recover from "./views/Recover";
 
 export interface ServerAppProps {
   client: ServerClient;
@@ -34,15 +35,18 @@ export default function ServerApp({
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [inviteToken, setInviteToken] = useState<string | null>(initialInviteToken);
+  const [recovering, setRecovering] = useState(false);
 
   useEffect(() => {
     setInviteToken(initialInviteToken);
+    if (initialInviteToken !== null) setRecovering(false);
   }, [initialInviteToken]);
 
   useEffect(() => {
     let alive = true;
     setLoading(true);
     setUser(null);
+    setRecovering(false);
     client
       .api<User>("/me")
       .then((me) => {
@@ -90,8 +94,23 @@ export default function ServerApp({
             setUser(u);
           }}
         />
+      ) : !user && recovering ? (
+        <Recover
+          active={active}
+          serverLabel={serverLabel}
+          onBack={() => setRecovering(false)}
+          onRecover={(u) => {
+            setRecovering(false);
+            setUser(u);
+          }}
+        />
       ) : !user ? (
-        <Login active={active} serverLabel={serverLabel} onLogin={setUser} />
+        <Login
+          active={active}
+          serverLabel={serverLabel}
+          onLogin={setUser}
+          onRecover={() => setRecovering(true)}
+        />
       ) : (
         <Chat
           user={user}
