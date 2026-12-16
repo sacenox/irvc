@@ -19,7 +19,7 @@ export function Toggle({
   return (
     <label
       className={cn(
-        "relative flex w-full items-center justify-between gap-3 rounded-md px-2 py-2 text-left text-sm transition-colors",
+        "relative flex items-center justify-between gap-3 rounded-md px-2 py-2 text-left text-sm transition-colors",
         disabled ? "cursor-not-allowed opacity-40" : "cursor-pointer hover:bg-raised",
         className,
       )}

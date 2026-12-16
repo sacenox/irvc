@@ -7,6 +7,7 @@ import {
   desktopCapturer,
   ipcMain,
   nativeTheme,
+  net,
   safeStorage,
   session,
   shell,
@@ -16,8 +17,10 @@ import type {
   SaveServerResult,
   ServerMenuAction,
   ServerMenuEvent,
+  WindowState,
 } from "../shared/ipc";
 import { AuthBridge, resolveTokensPath } from "./auth-bridge";
+import { FaviconCache } from "./favicon";
 import { APP_ORIGIN, appUrl, handleAppProtocol, registerAppScheme } from "./protocol";
 import { parseServerInput } from "./server-url";
 import { DesktopStore, resolveStatePath } from "./store";
@@ -94,10 +97,25 @@ function configureSessionPermissions(ses: Electron.Session): void {
   });
 }
 
+function getWindowState(win: BrowserWindow | null): WindowState {
+  const active = Boolean(win && !win.isDestroyed());
+  return {
+    maximized: active ? Boolean(win?.isMaximized()) : false,
+    fullscreen: active ? Boolean(win?.isFullScreen()) : false,
+    showControls: process.platform !== "darwin",
+  };
+}
+
+function emitWindowState(win: BrowserWindow): void {
+  if (win.isDestroyed()) return;
+  win.webContents.send("desktop:window-state", getWindowState(win));
+}
+
 function createMainWindow(store: DesktopStore): void {
   const persisted = store.getState();
   const bounds = persisted.windowBounds;
   const fallbackBg = nativeTheme.shouldUseDarkColors ? "#0b0906" : "#f6efe2";
+  const isDarwin = process.platform === "darwin";
 
   const win = new BrowserWindow({
     width: bounds?.width ?? 1200,
@@ -110,6 +128,14 @@ function createMainWindow(store: DesktopStore): void {
     icon: path.resolve(__dirname, "..", "..", "assets", "icon.png"),
     backgroundColor: persisted.windowBackgroundColor ?? fallbackBg,
     autoHideMenuBar: true,
+    ...(isDarwin
+      ? {
+          titleBarStyle: "hidden" as const,
+          trafficLightPosition: { x: 12, y: 10 },
+        }
+      : {
+          frame: false,
+        }),
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       sandbox: true,
@@ -139,13 +165,22 @@ function createMainWindow(store: DesktopStore): void {
     if (boundsTimer) clearTimeout(boundsTimer);
     boundsTimer = setTimeout(() => {
       if (!mainWindow || mainWindow.isDestroyed()) return;
-      if (mainWindow.isMaximized() || mainWindow.isMinimized()) return;
+      if (mainWindow.isMaximized() || mainWindow.isMinimized() || mainWindow.isFullScreen()) return;
       store.saveWindowBounds(mainWindow.getBounds());
     }, 250);
   };
 
+  const syncWindowState = () => {
+    emitWindowState(win);
+  };
+
   win.on("resize", scheduleBoundsSave);
   win.on("move", scheduleBoundsSave);
+  win.on("maximize", syncWindowState);
+  win.on("unmaximize", syncWindowState);
+  win.on("restore", syncWindowState);
+  win.on("enter-full-screen", syncWindowState);
+  win.on("leave-full-screen", syncWindowState);
   win.on("closed", () => {
     if (boundsTimer) {
       clearTimeout(boundsTimer);
@@ -163,7 +198,7 @@ function emitServerMenuAction(serverId: string, action: ServerMenuAction): void 
   mainWindow.webContents.send("desktop:server-menu-action", payload);
 }
 
-function registerIpc(store: DesktopStore, authBridge: AuthBridge): void {
+function registerIpc(store: DesktopStore, authBridge: AuthBridge, favicons: FaviconCache): void {
   ipcMain.handle("desktop:get-state", (event) => {
     assertAppSender(event);
     return store.getRendererState();
@@ -207,11 +242,25 @@ function registerIpc(store: DesktopStore, authBridge: AuthBridge): void {
   ipcMain.handle("desktop:remove-server", (event, id: string) => {
     assertAppSender(event);
     const serverId = String(id);
+    const removed = store.getServer(serverId);
     store.removeServer(serverId);
+    if (removed) {
+      favicons.delete(removed.origin);
+    }
     authBridge.clearToken(serverId);
     authBridge.syncServers(store.getState().servers);
     return store.getRendererState();
   });
+
+  ipcMain.handle(
+    "desktop:get-server-favicon",
+    async (event, serverId: string, force?: boolean): Promise<string | null> => {
+      assertAppSender(event);
+      const server = store.getServer(String(serverId));
+      if (!server) return null;
+      return favicons.get(server.origin, Boolean(force));
+    },
+  );
 
   ipcMain.handle("desktop:update-settings", (event, patch: Partial<DesktopSettings>) => {
     assertAppSender(event);
@@ -268,6 +317,35 @@ function registerIpc(store: DesktopStore, authBridge: AuthBridge): void {
     ]);
 
     menu.popup({ window: mainWindow });
+  });
+
+  ipcMain.handle("desktop:get-window-state", (event): WindowState => {
+    assertAppSender(event);
+    return getWindowState(mainWindow);
+  });
+
+  ipcMain.handle("desktop:minimize-window", (event) => {
+    assertAppSender(event);
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.minimize();
+  });
+
+  ipcMain.handle("desktop:toggle-maximize-window", (event) => {
+    assertAppSender(event);
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (mainWindow.isFullScreen()) {
+      mainWindow.setFullScreen(false);
+    } else if (mainWindow.isMaximized()) {
+      mainWindow.unmaximize();
+    } else {
+      mainWindow.maximize();
+    }
+  });
+
+  ipcMain.handle("desktop:close-window", (event) => {
+    assertAppSender(event);
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.close();
   });
 
   ipcMain.handle("desktop:set-window-title", (event, title: string) => {
@@ -328,11 +406,23 @@ if (gotLock) {
     const userDataDir = app.getPath("userData");
     const store = new DesktopStore(resolveStatePath(userDataDir));
     const authBridge = new AuthBridge(resolveTokensPath(userDataDir), safeStorage);
+    const faviconFetch: typeof fetch = (input, init) => {
+      if (typeof net?.fetch === "function") {
+        const target =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input;
+        return net.fetch(target, {
+          ...init,
+          bypassCustomProtocolHandlers: true,
+        });
+      }
+      return fetch(input, init);
+    };
+    const favicons = new FaviconCache(faviconFetch);
     authBridge.syncServers(store.getState().servers);
     authBridge.installWebRequestHook(session.defaultSession);
     configureSessionPermissions(session.defaultSession);
 
-    registerIpc(store, authBridge);
+    registerIpc(store, authBridge, favicons);
     createMainWindow(store);
   });
 }

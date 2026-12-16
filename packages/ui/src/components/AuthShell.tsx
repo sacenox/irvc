@@ -4,12 +4,14 @@ export default function AuthShell({
   subtitle,
   serverLabel,
   serverOrigin,
+  beforeForm,
   onSubmit,
   children,
 }: {
   subtitle: string;
   serverLabel?: string;
   serverOrigin?: string;
+  beforeForm?: ReactNode;
   onSubmit: FormEventHandler<HTMLFormElement>;
   children: ReactNode;
 }) {
@@ -28,6 +30,7 @@ export default function AuthShell({
             </div>
           )}
         </div>
+        {beforeForm && <div className="mb-3">{beforeForm}</div>}
         <form onSubmit={onSubmit} className="space-y-2">
           {children}
         </form>

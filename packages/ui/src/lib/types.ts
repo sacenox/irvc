@@ -7,6 +7,18 @@ export interface User {
   inactive?: boolean;
 }
 
+export interface ServerInfo {
+  apiVersion: number;
+  emailEnabled: boolean;
+}
+
+export interface RecoverySettings {
+  hasRecoveryCode: boolean;
+  recoveryCodeCreatedAt?: number;
+  email: string;
+  emailEnabled: boolean;
+}
+
 export interface UserSummary {
   id: number;
   username: string;

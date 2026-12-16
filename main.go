@@ -21,12 +21,14 @@ import (
 const currentAPIVersion = 1
 
 type Server struct {
-	cfg          *Config
-	db           *sql.DB
-	hub          *hub
-	previews     *previewer
-	loginLimiter *rateLimiter
-	claimLimiter *rateLimiter
+	cfg             *Config
+	db              *sql.DB
+	hub             *hub
+	previews        *previewer
+	mailer          *mailer
+	loginLimiter    *rateLimiter
+	claimLimiter    *rateLimiter
+	recoveryLimiter *rateLimiter
 }
 
 func usage(fs *flag.FlagSet) func() {
@@ -40,6 +42,7 @@ Usage:
   irvc [flags] bot create <username>             create a bot user and print a bearer token
   irvc [flags] bot list                          list bot accounts and token counts
   irvc [flags] bot revoke <username>             revoke all tokens for a bot account
+  irvc [flags] email test <to>                   send a test email via Resend
 
 Flags:
 `)
@@ -49,6 +52,7 @@ Secrets are read from the environment only:
   IRVC_SESSION_SECRET     signs sessions (required to run the server)
   IRVC_LIVEKIT_API_KEY    LiveKit API key
   IRVC_LIVEKIT_SECRET     LiveKit API secret
+  IRVC_RESEND_API_KEY     Resend API key for account recovery emails
 
 See README.md for details.
 `)
@@ -81,6 +85,7 @@ func main() {
 	fs.BoolVar(&cfg.CustomEmojis, "custom-emojis", cfg.CustomEmojis, "IRVC_CUSTOM_EMOJIS, enable custom emojis")
 	fs.Int64Var(&cfg.MaxUpload, "max-upload", cfg.MaxUpload, "IRVC_MAX_UPLOAD, max upload size in bytes")
 	fs.StringVar(&cfg.LiveKitURL, "livekit-url", cfg.LiveKitURL, "IRVC_LIVEKIT_URL, LiveKit server URL for voice chat")
+	fs.StringVar(&cfg.EmailFrom, "email-from", cfg.EmailFrom, "IRVC_EMAIL_FROM, sender address for account recovery emails")
 	genSecret := fs.Bool("gen-secret", false, "generate a random session secret, print it and exit")
 	fs.Parse(os.Args[1:])
 
@@ -90,10 +95,18 @@ func main() {
 	}
 
 	cmd := fs.Arg(0)
-	if cmd != "" && cmd != "invite" && cmd != "bot" {
+	if cmd != "" && cmd != "invite" && cmd != "bot" && cmd != "email" {
 		fmt.Fprintf(fs.Output(), "unknown command %q\n\n", cmd)
 		fs.Usage()
 		os.Exit(2)
+	}
+
+	if cmd == "email" {
+		if err := runEmailCommand(cfg, fs.Args()[1:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		return
 	}
 
 	db := OpenDB(cfg.DBPath)
@@ -134,7 +147,13 @@ func runServer(cfg *Config, db *sql.DB) {
 	if err := os.MkdirAll(cfg.MediaDir, 0o755); err != nil {
 		log.Fatalf("media dir: %v", err)
 	}
-	s := &Server{cfg: cfg, db: db, hub: newHub(db), previews: newPreviewer(cfg.MediaDir, false)}
+	s := &Server{
+		cfg:      cfg,
+		db:       db,
+		hub:      newHub(db),
+		previews: newPreviewer(cfg.MediaDir, false),
+		mailer:   newMailer(cfg.ResendAPIKey, cfg.EmailFrom),
+	}
 	_, _ = s.hub.syncInactive(time.Now())
 	go s.runInactivitySweep()
 
@@ -164,7 +183,10 @@ func apiHeadersMiddleware(c *gin.Context) {
 }
 
 func (s *Server) handleInfo(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"apiVersion": currentAPIVersion})
+	c.JSON(http.StatusOK, gin.H{
+		"apiVersion":   currentAPIVersion,
+		"emailEnabled": s.emailEnabled(),
+	})
 }
 
 func (s *Server) registerAPIRoutes(api *gin.RouterGroup) {
@@ -174,15 +196,24 @@ func (s *Server) registerAPIRoutes(api *gin.RouterGroup) {
 	if s.claimLimiter == nil {
 		s.claimLimiter = newRateLimiter(10, time.Minute)
 	}
+	if s.recoveryLimiter == nil {
+		s.recoveryLimiter = newRateLimiter(10, time.Minute)
+	}
 
 	api.GET("/info", s.handleInfo)
 	api.POST("/claim", s.rateLimited(s.claimLimiter), s.handleClaim)
 	api.POST("/login", s.rateLimited(s.loginLimiter), s.handleLogin)
+	api.POST("/recover/code", s.rateLimited(s.recoveryLimiter), s.handleRecoverWithCode)
+	api.POST("/recover/email/request", s.rateLimited(s.recoveryLimiter), s.handleRecoverEmailRequest)
+	api.POST("/recover/email/confirm", s.rateLimited(s.recoveryLimiter), s.handleRecoverEmailConfirm)
 	api.GET("/invites/:token", s.handleInviteInfo)
 
 	authed := api.Group("", s.requireAuth)
 	authed.GET("/me", s.handleMe)
 	authed.PATCH("/me/status", s.handleSetStatus)
+	authed.GET("/me/recovery", s.handleGetRecovery)
+	authed.POST("/me/recovery/code", s.handleRotateRecoveryCode)
+	authed.PUT("/me/recovery/email", s.handleSetRecoveryEmail)
 	authed.GET("/users", s.handleUsers)
 	authed.POST("/logout", s.handleLogout)
 	authed.GET("/channels", s.handleChannels)

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronDown, Minus, Moon, Plus, Sun, Trash2, Upload } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { Check, ChevronDown, Copy, Minus, Moon, Plus, Sun, Trash2, Upload } from "lucide-react";
 import { Room } from "livekit-client";
 import {
   Combobox,
@@ -47,6 +47,7 @@ import {
   type Token,
 } from "../lib/theme";
 import type { Scheme } from "../lib/scheme";
+import type { RecoverySettings } from "../lib/types";
 import { useMicPreview, type Voice } from "../lib/voice";
 
 const minDb = -60;
@@ -134,7 +135,7 @@ export default function SettingsView({
   const { prefs, setMode, setPreset, setToken, setScheme, setSkittles } = theme;
 
   return (
-    <div className={cn("mx-auto w-full max-w-2xl space-y-6 p-4 md:p-6", className)}>
+    <div className={cn("mx-auto w-full max-w-xl space-y-8 px-5 py-6 md:px-6", className)}>
       {showApp && (
         <>
           <Section label="Appearance">
@@ -202,7 +203,7 @@ export default function SettingsView({
               label="skittles"
               checked={prefs.skittles}
               onChange={setSkittles}
-              className="-mx-2 w-auto"
+              className="-mx-2"
             />
             <Field label="palette">
               <Select
@@ -255,39 +256,42 @@ export default function SettingsView({
               label="typing indicator"
               checked={settings.typingIndicator}
               onChange={(v) => update({ typingIndicator: v })}
-              className="-mx-2 w-auto"
+              className="-mx-2"
             />
             <Toggle
               label="hide previews"
               checked={settings.hidePreviews}
               onChange={(v) => update({ hidePreviews: v })}
-              className="-mx-2 w-auto"
+              className="-mx-2"
             />
             <Toggle
               label="collapse previews by default"
               checked={settings.collapsePreviews}
               disabled={settings.hidePreviews}
               onChange={(v) => update({ collapsePreviews: v })}
-              className="-mx-2 w-auto"
+              className="-mx-2"
             />
             <Toggle
               label="render custom emojis"
               checked={settings.showCustomEmojis}
               onChange={(v) => update({ showCustomEmojis: v })}
-              className="-mx-2 w-auto"
+              className="-mx-2"
             />
             <Toggle
               label="emoji autocomplete (:)"
               checked={settings.emojiAutocomplete}
               onChange={(v) => update({ emojiAutocomplete: v })}
-              className="-mx-2 w-auto"
+              className="-mx-2"
             />
           </Section>
         </>
       )}
 
       {showServer && (
-        <CustomEmojisSection trusted={trusted} scope={scope === "server" ? "server" : "all"} />
+        <>
+          <AccountRecoverySection />
+          <CustomEmojisSection trusted={trusted} scope={scope === "server" ? "server" : "all"} />
+        </>
       )}
 
       {showApp && (
@@ -297,13 +301,13 @@ export default function SettingsView({
               label="join/leave tone"
               checked={settings.joinSound}
               onChange={(v) => update({ joinSound: v })}
-              className="-mx-2 w-auto"
+              className="-mx-2"
             />
             <Toggle
               label="ringing"
               checked={settings.ringSound}
               onChange={(v) => update({ ringSound: v })}
-              className="-mx-2 w-auto"
+              className="-mx-2"
             />
           </Section>
 
@@ -387,25 +391,25 @@ export default function SettingsView({
               label="echo cancellation"
               checked={settings.echoCancellation}
               onChange={(v) => update({ echoCancellation: v })}
-              className="-mx-2 w-auto"
+              className="-mx-2"
             />
             <Toggle
               label="noise suppression"
               checked={settings.noiseSuppression}
               onChange={(v) => update({ noiseSuppression: v })}
-              className="-mx-2 w-auto"
+              className="-mx-2"
             />
             <Toggle
               label="auto gain"
               checked={settings.autoGainControl}
               onChange={(v) => update({ autoGainControl: v })}
-              className="-mx-2 w-auto"
+              className="-mx-2"
             />
             <Toggle
               label="voice isolation"
               checked={settings.voiceIsolation}
               onChange={(v) => update({ voiceIsolation: v })}
-              className="-mx-2 w-auto"
+              className="-mx-2"
             />
           </Section>
         </>
@@ -666,6 +670,255 @@ function CustomEmojisSection({ trusted, scope }: { trusted: boolean; scope: "all
               )}
             </div>
           ))}
+        </div>
+      )}
+    </Section>
+  );
+}
+
+type RecoveryConfirmAction =
+  | { kind: "none" }
+  | { kind: "rotate-code" }
+  | { kind: "save-email"; email: string }
+  | { kind: "clear-email" };
+
+function formatRecoveryDate(unixSec: number): string {
+  return new Date(unixSec * 1000).toLocaleDateString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
+}
+
+function AccountRecoverySection() {
+  const server = useOptionalServer();
+  const [data, setData] = useState<RecoverySettings | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [emailDraft, setEmailDraft] = useState("");
+  const [revealedCode, setRevealedCode] = useState<string | null>(null);
+  const [pending, setPending] = useState<RecoveryConfirmAction>({ kind: "none" });
+  const [password, setPassword] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!server) return;
+    let alive = true;
+    setData(null);
+    setLoadError("");
+    setRevealedCode(null);
+    setPending({ kind: "none" });
+    setPassword("");
+    setActionError("");
+    server
+      .api<RecoverySettings>("/me/recovery")
+      .then((res) => {
+        if (!alive) return;
+        setData(res);
+        setEmailDraft(res.email);
+      })
+      .catch((err) => {
+        if (!alive) return;
+        setLoadError(err instanceof Error ? err.message : "could not load recovery settings");
+      });
+    return () => {
+      alive = false;
+    };
+  }, [server]);
+
+  if (!server) return null;
+
+  const client = server;
+
+  function beginAction(next: RecoveryConfirmAction) {
+    setPending(next);
+    setPassword("");
+    setActionError("");
+  }
+
+  function cancelAction() {
+    setPending({ kind: "none" });
+    setPassword("");
+    setActionError("");
+  }
+
+  async function confirmAction(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (busy || pending.kind === "none") return;
+    setActionError("");
+    setBusy(true);
+    try {
+      if (pending.kind === "rotate-code") {
+        const res = await client.api<{ code: string; createdAt: number }>("/me/recovery/code", {
+          method: "POST",
+          body: JSON.stringify({ password }),
+        });
+        setRevealedCode(res.code);
+        setData((prev) =>
+          prev
+            ? { ...prev, hasRecoveryCode: true, recoveryCodeCreatedAt: res.createdAt }
+            : {
+                hasRecoveryCode: true,
+                recoveryCodeCreatedAt: res.createdAt,
+                email: "",
+                emailEnabled: false,
+              },
+        );
+        cancelAction();
+        toastInfo("recovery code generated");
+        return;
+      }
+      const nextEmail = pending.kind === "clear-email" ? "" : pending.email;
+      const res = await client.api<{ email: string }>("/me/recovery/email", {
+        method: "PUT",
+        body: JSON.stringify({ email: nextEmail, password }),
+      });
+      setData((prev) => (prev ? { ...prev, email: res.email } : prev));
+      setEmailDraft(res.email);
+      cancelAction();
+      toastInfo(res.email ? "recovery email saved" : "recovery email removed");
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "request failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copyCode() {
+    if (!revealedCode) return;
+    try {
+      await navigator.clipboard.writeText(revealedCode);
+      toastInfo("recovery code copied");
+    } catch {
+      toast("could not copy recovery code");
+    }
+  }
+
+  const trimmedDraft = emailDraft.trim();
+  const savedEmail = data?.email ?? "";
+  const emailChanged = trimmedDraft !== savedEmail;
+
+  const confirmLabel =
+    pending.kind === "rotate-code"
+      ? data?.hasRecoveryCode
+        ? "rotate code"
+        : "generate code"
+      : pending.kind === "clear-email"
+        ? "remove email"
+        : "save email";
+
+  return (
+    <Section label="Account recovery">
+      {loadError ? (
+        <p className="text-xs text-danger">{loadError}</p>
+      ) : !data ? (
+        <p className="text-xs text-faint">loading…</p>
+      ) : (
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-sm text-fg">recovery code</div>
+                <p className="text-xs text-faint">
+                  {data.hasRecoveryCode
+                    ? data.recoveryCodeCreatedAt
+                      ? `set on ${formatRecoveryDate(data.recoveryCodeCreatedAt)}`
+                      : "active"
+                    : "not set"}
+                </p>
+              </div>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={busy}
+                onClick={() => beginAction({ kind: "rotate-code" })}
+              >
+                {data.hasRecoveryCode ? "rotate" : "generate"}
+              </Button>
+            </div>
+            {revealedCode && (
+              <div className="space-y-2 rounded-md border border-line bg-surface p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <code className="min-w-0 select-all break-all font-mono text-sm tracking-wide text-fg">
+                    {revealedCode}
+                  </code>
+                  <Button size="sm" variant="secondary" onClick={copyCode} className="shrink-0">
+                    <Copy size={13} aria-hidden="true" /> copy
+                  </Button>
+                </div>
+                <p className="text-xs text-muted">
+                  save this code somewhere safe. it will not be shown again, and using it clears it.
+                </p>
+              </div>
+            )}
+          </div>
+
+          {data.emailEnabled && (
+            <Field label="recovery email" hint="optional, used only to recover your account">
+              <div className="flex flex-wrap items-center gap-2">
+                <TextInput
+                  type="email"
+                  value={emailDraft}
+                  onValueChange={setEmailDraft}
+                  placeholder="you@example.com"
+                  autoComplete="email"
+                  disabled={busy}
+                  className="min-w-48 flex-1"
+                />
+                <Button
+                  size="md"
+                  variant="secondary"
+                  disabled={busy || !emailChanged || trimmedDraft === ""}
+                  onClick={() => beginAction({ kind: "save-email", email: trimmedDraft })}
+                >
+                  save
+                </Button>
+                {savedEmail !== "" && (
+                  <Button
+                    size="md"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => beginAction({ kind: "clear-email" })}
+                  >
+                    remove
+                  </Button>
+                )}
+              </div>
+            </Field>
+          )}
+
+          {pending.kind !== "none" && (
+            <form
+              onSubmit={confirmAction}
+              className="space-y-2 rounded-md border border-line bg-surface p-3"
+            >
+              <p className="text-xs text-muted">enter your current password to {confirmLabel}.</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <TextInput
+                  type="password"
+                  value={password}
+                  onValueChange={setPassword}
+                  placeholder="current password"
+                  autoComplete="current-password"
+                  autoFocus
+                  disabled={busy}
+                  className="min-w-44 flex-1"
+                />
+                <Button
+                  size="md"
+                  variant={pending.kind === "clear-email" ? "danger" : "primary"}
+                  type="submit"
+                  disabled={busy || !password}
+                >
+                  {busy ? "saving…" : confirmLabel}
+                </Button>
+                <Button size="md" variant="ghost" disabled={busy} onClick={cancelAction}>
+                  cancel
+                </Button>
+              </div>
+              {actionError && <p className="text-xs text-danger">{actionError}</p>}
+            </form>
+          )}
         </div>
       )}
     </Section>

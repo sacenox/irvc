@@ -1,6 +1,6 @@
 import { PhoneIncoming, Plus, Settings, Volume2 } from "lucide-react";
-import { serverMonogram } from "../main/server-url";
 import type { SavedServer } from "../shared/ipc";
+import ServerAvatar from "./ServerAvatar";
 
 export type ActiveView =
   | { kind: "connect" }
@@ -14,6 +14,7 @@ export default function Rail({
   unreadByServer,
   voiceByServer,
   ringingByServer,
+  faviconByServer,
   onSelectServer,
   onOpenConnect,
   onOpenSettings,
@@ -25,6 +26,7 @@ export default function Rail({
   unreadByServer: Record<string, number>;
   voiceByServer: Record<string, boolean>;
   ringingByServer: Record<string, boolean>;
+  faviconByServer: Record<string, string | null>;
   onSelectServer: (serverId: string) => void;
   onOpenConnect: () => void;
   onOpenSettings: () => void;
@@ -83,7 +85,11 @@ export default function Rail({
                         : "relative flex size-10 items-center justify-center rounded-lg border border-line/80 bg-bg text-xs font-semibold tracking-wide text-muted transition-colors hover:border-line hover:bg-raised hover:text-fg"
                     }
                   >
-                    <span aria-hidden="true">{serverMonogram(server.label)}</span>
+                    <ServerAvatar
+                      label={server.label}
+                      favicon={faviconByServer[server.id]}
+                      size="rail"
+                    />
                     {isRinging && (
                       <span
                         aria-hidden="true"

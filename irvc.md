@@ -9,7 +9,7 @@ Private, self-hosted text, voice, and video chat for 4 to 6 people on one Linux 
 - Naming a group chat, removing another member, and group admins.
 - Desktop or push notifications, notification sounds, and jumping from a mention to an unloaded history page.
 - Reserving the usernames `everyone` and `here`.
-- Email, OAuth, passkeys, automated backups, and self-service password reset.
+- OAuth, passkeys, automated backups, and non-recovery email (notifications, digests, or invites).
 
 ## Architecture
 
@@ -30,7 +30,8 @@ Boundaries:
 
 - Invites are single-use tokens with a 14-day expiry, created via the CLI or by any logged-in user.
 - Passwords use argon2id. Sessions use a 30-day server-side row and an HMAC-signed cookie (`HttpOnly`, `Secure`, `SameSite=Lax`).
-- Login and invite-claim endpoints are rate-limited per IP.
+- Login, invite-claim, and account-recovery endpoints are rate-limited per IP.
+- Every human user can generate or rotate a hashed single-use recovery code in per-server settings (shown once, consumed on use). When both `IRVC_RESEND_API_KEY` and `IRVC_EMAIL_FROM` are set, users can also configure an optional recovery email and request short-lived single-use recovery codes via Resend; email is used strictly for account recovery and hidden in the UI when unconfigured. Completing recovery updates the password, invalidates existing sessions, and reactivates inactive accounts.
 - Accounts that have not logged in for 28 days (4 weeks) are marked inactive and their sessions are cleared in the same transaction. Inactive users cannot use existing sessions and are hidden from the people list (while preserving existing DMs, group memberships, history, and search author filtering) until they log in again.
 - Bot accounts have an empty password hash and authenticate with `irvc_` bearer tokens stored as SHA-256 hashes. Connected bots stay active while online and reactivate on bearer authentication.
 - When `IRVC_TRUSTED_USERS` is set, only listed users can create or delete channels and upload or delete custom emojis. Everyone else receives 403. Group chat creation, group membership, and channel topics do not check the trusted list.

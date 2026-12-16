@@ -234,13 +234,19 @@
   }
 
   .toast-region {
+    pointer-events: none;
     margin-top: 0.75rem;
     width: min(28rem, calc(100vw - 2rem));
-    gap: 0.375rem;
+  }
+  .toast-region [data-slot="toast-list"] {
+    display: flex;
+    flex-direction: column;
     align-items: center;
+    gap: 0.5rem;
+    width: 100%;
   }
   .toast {
-    @apply pointer-events-auto flex w-fit max-w-full items-center gap-2 rounded-md border border-line bg-raised px-3 py-1.5 text-xs break-words text-fg shadow-lg transition-[opacity,translate] duration-150 select-none;
+    @apply pointer-events-auto flex w-fit max-w-full items-center gap-2.5 rounded-md border border-line bg-raised px-3.5 py-2 text-xs leading-4 break-words text-fg shadow-md transition-[opacity,translate] duration-150 select-none;
     translate: var(--toast-swipe-x, 0px) var(--toast-swipe-y, 0px);
   }
   .toast[data-type="error"] {
@@ -263,6 +269,73 @@
   }
   .row-unread {
     @apply font-medium text-accent;
+  }
+
+  .msg-row {
+    @apply relative flex gap-2 px-3 py-0.5 transition-colors md:px-4;
+  }
+  .msg-row-reply {
+    @apply py-1;
+  }
+  .msg-action-row {
+    @apply px-3 py-1 transition-colors md:px-4;
+  }
+  .msg-actions-slot {
+    @apply -my-0.5 shrink-0;
+  }
+  .msg-actions-grouped {
+    @apply absolute top-0 right-3 md:right-4;
+  }
+  .msg-body-grouped {
+    @apply pr-8;
+  }
+  .msg-actions-trigger {
+    @apply relative size-6;
+  }
+  .msg-actions-trigger-quiet {
+    @apply text-faint/60 group-hover:text-muted hover:text-fg focus-visible:text-fg;
+  }
+  .msg-actions-icon {
+    @apply size-3.5;
+  }
+  @media (width < 48rem), (pointer: coarse) {
+    .msg-row {
+      @apply pt-1.5 pb-1;
+    }
+    .msg-row-grouped {
+      @apply min-h-10 py-1.5;
+    }
+    .msg-row-reply {
+      @apply py-1.5;
+    }
+    .msg-action-row {
+      @apply py-1.5;
+    }
+    .msg-actions-slot {
+      @apply my-0;
+    }
+    .msg-actions-grouped {
+      @apply top-1.5;
+    }
+    .msg-body-grouped {
+      @apply pr-10;
+    }
+    .msg-actions-trigger {
+      @apply size-7;
+    }
+    .msg-actions-trigger::after {
+      content: "";
+      position: absolute;
+      inset-block: -0.375rem;
+      inset-inline-start: -0.625rem;
+      inset-inline-end: -0.75rem;
+    }
+    .msg-actions-trigger-quiet {
+      @apply text-faint;
+    }
+    .msg-actions-icon {
+      @apply size-4;
+    }
   }
 
   .badge {

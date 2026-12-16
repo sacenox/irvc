@@ -15,11 +15,12 @@ import {
   useAppTheme,
   type ServerClient,
 } from "@irvc/ui";
-import type { DesktopSettings, DesktopState, SavedServer } from "../shared/ipc";
+import type { DesktopSettings, DesktopState, SavedServer, WindowState } from "../shared/ipc";
 import ConnectView from "./ConnectView";
 import DesktopSettingsView from "./DesktopSettingsView";
 import Rail, { type ActiveView } from "./Rail";
 import RenameDialog from "./RenameDialog";
+import TitleBar from "./TitleBar";
 
 function ServerPane({
   serverId,
@@ -81,6 +82,11 @@ function ServerPane({
 export default function App() {
   const theme = useAppTheme();
   const [desktopState, setDesktopState] = useState<DesktopState | null>(null);
+  const [windowState, setWindowState] = useState<WindowState>(() => ({
+    maximized: false,
+    fullscreen: false,
+    showControls: !navigator.userAgent.includes("Macintosh"),
+  }));
   const [activeView, setActiveView] = useState<ActiveView>({ kind: "connect" });
   const [lastActiveServerId, setLastActiveServerId] = useState<string | null>(null);
   const [disconnectedIds, setDisconnectedIds] = useState<Set<string>>(() => new Set());
@@ -88,12 +94,37 @@ export default function App() {
   const [unreadByServer, setUnreadByServer] = useState<Record<string, number>>({});
   const [voiceByServer, setVoiceByServer] = useState<Record<string, boolean>>({});
   const [ringingByServer, setRingingByServer] = useState<Record<string, boolean>>({});
+  const [faviconByServer, setFaviconByServer] = useState<Record<string, string | null>>({});
   const [pendingInvites, setPendingInvites] = useState<Record<string, string>>({});
   const [renamingServerId, setRenamingServerId] = useState<string | null>(null);
   const [pendingRemove, setPendingRemove] = useState<SavedServer | null>(null);
   const [removing, setRemoving] = useState(false);
 
   const clientsRef = useRef<Map<string, { origin: string; client: ServerClient }>>(new Map());
+  const mountedRef = useRef(true);
+  const fetchedFaviconsRef = useRef<Map<string, string>>(new Map());
+  const faviconSeqRef = useRef<Map<string, number>>(new Map());
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const fetchServerFavicon = useCallback((serverId: string, force = false) => {
+    const seq = (faviconSeqRef.current.get(serverId) ?? 0) + 1;
+    faviconSeqRef.current.set(serverId, seq);
+    void window.irvcDesktop
+      .getServerFavicon(serverId, force)
+      .then((icon) => {
+        if (!mountedRef.current || faviconSeqRef.current.get(serverId) !== seq) return;
+        setFaviconByServer((prev) =>
+          prev[serverId] === icon ? prev : { ...prev, [serverId]: icon },
+        );
+      })
+      .catch(() => {});
+  }, []);
 
   const getServerClient = useCallback((server: SavedServer): ServerClient => {
     const existing = clientsRef.current.get(server.id);
@@ -137,6 +168,25 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    let alive = true;
+    void window.irvcDesktop
+      .getWindowState()
+      .then((state) => {
+        if (alive) {
+          setWindowState(state);
+        }
+      })
+      .catch(() => {});
+    const unsubscribe = window.irvcDesktop.onWindowStateChange((state) => {
+      setWindowState(state);
+    });
+    return () => {
+      alive = false;
+      unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
     const bg = effective("bg");
     if (bg) {
       void window.irvcDesktop.setWindowBackground(bg);
@@ -173,7 +223,32 @@ export default function App() {
         clientsRef.current.delete(id);
       }
     }
-  }, [servers]);
+    for (const id of fetchedFaviconsRef.current.keys()) {
+      if (!serverIds.has(id)) {
+        fetchedFaviconsRef.current.delete(id);
+        faviconSeqRef.current.delete(id);
+      }
+    }
+    setFaviconByServer((prev) => {
+      let changed = false;
+      const next: Record<string, string | null> = {};
+      for (const [id, icon] of Object.entries(prev)) {
+        if (serverIds.has(id)) {
+          next[id] = icon;
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+    for (const server of servers) {
+      if (fetchedFaviconsRef.current.get(server.id) === server.origin) {
+        continue;
+      }
+      fetchedFaviconsRef.current.set(server.id, server.origin);
+      fetchServerFavicon(server.id, false);
+    }
+  }, [servers, fetchServerFavicon]);
 
   useEffect(() => {
     setUnreadByServer((prev) => {
@@ -228,20 +303,24 @@ export default function App() {
     });
   }, []);
 
-  const handleReloadServer = useCallback((serverId: string) => {
-    setDisconnectedIds((prev) => {
-      if (!prev.has(serverId)) return prev;
-      const next = new Set(prev);
-      next.delete(serverId);
-      return next;
-    });
-    setReloadSeqByServer((prev) => ({ ...prev, [serverId]: (prev[serverId] ?? 0) + 1 }));
-    setActiveView({ kind: "server", serverId });
-    setLastActiveServerId(serverId);
-    void window.irvcDesktop.selectServer(serverId).then((nextState) => {
-      setDesktopState(nextState);
-    });
-  }, []);
+  const handleReloadServer = useCallback(
+    (serverId: string) => {
+      setDisconnectedIds((prev) => {
+        if (!prev.has(serverId)) return prev;
+        const next = new Set(prev);
+        next.delete(serverId);
+        return next;
+      });
+      setReloadSeqByServer((prev) => ({ ...prev, [serverId]: (prev[serverId] ?? 0) + 1 }));
+      setActiveView({ kind: "server", serverId });
+      setLastActiveServerId(serverId);
+      fetchServerFavicon(serverId, true);
+      void window.irvcDesktop.selectServer(serverId).then((nextState) => {
+        setDesktopState(nextState);
+      });
+    },
+    [fetchServerFavicon],
+  );
 
   const handleDisconnectServer = useCallback(
     (serverId: string) => {
@@ -299,6 +378,14 @@ export default function App() {
       return next;
     });
     setRingingByServer((prev) => {
+      if (!(serverId in prev)) return prev;
+      const next = { ...prev };
+      delete next[serverId];
+      return next;
+    });
+    fetchedFaviconsRef.current.delete(serverId);
+    faviconSeqRef.current.delete(serverId);
+    setFaviconByServer((prev) => {
       if (!(serverId in prev)) return prev;
       const next = { ...prev };
       delete next[serverId];
@@ -429,26 +516,31 @@ export default function App() {
     });
   }, [handleReloadServer, handleDisconnectServer, requestRemoveServer]);
 
-  useEffect(() => {
+  const windowTitle = useMemo(() => {
     const totalUnread = Object.values(unreadByServer).reduce(
       (sum, count) => sum + (count > 0 ? count : 0),
       0,
     );
     let base = "irvc";
-    if (activeView.kind === "connect") {
-      base = "irvc - connect";
-    } else if (activeView.kind === "settings") {
-      base = "irvc - desktop settings";
-    } else {
-      const server = servers.find((s) => s.id === activeView.serverId);
-      if (server) {
-        base = `irvc - ${server.label}`;
+    if (desktopState) {
+      if (activeView.kind === "connect") {
+        base = "irvc - connect";
+      } else if (activeView.kind === "settings") {
+        base = "irvc - desktop settings";
+      } else {
+        const server = servers.find((s) => s.id === activeView.serverId);
+        if (server) {
+          base = `irvc - ${server.label}`;
+        }
       }
     }
-    const title = totalUnread > 0 ? `(${totalUnread}) ${base}` : base;
-    document.title = title;
-    void window.irvcDesktop.setWindowTitle(title);
-  }, [activeView, servers, unreadByServer]);
+    return totalUnread > 0 ? `(${totalUnread}) ${base}` : base;
+  }, [desktopState, activeView, servers, unreadByServer]);
+
+  useEffect(() => {
+    document.title = windowTitle;
+    void window.irvcDesktop.setWindowTitle(windowTitle);
+  }, [windowTitle]);
 
   const returnServerId = useMemo(
     () =>
@@ -546,76 +638,109 @@ export default function App() {
     [renamingServerId, servers],
   );
 
+  const handleMinimizeWindow = useCallback(() => {
+    void window.irvcDesktop.minimizeWindow();
+  }, []);
+
+  const handleToggleMaximizeWindow = useCallback(() => {
+    void window.irvcDesktop.toggleMaximizeWindow();
+  }, []);
+
+  const handleCloseWindow = useCallback(() => {
+    void window.irvcDesktop.closeWindow();
+  }, []);
+
+  const titleBar = !windowState.fullscreen ? (
+    <TitleBar
+      title={windowTitle}
+      maximized={windowState.maximized}
+      showControls={windowState.showControls}
+      onMinimize={handleMinimizeWindow}
+      onToggleMaximize={handleToggleMaximizeWindow}
+      onClose={handleCloseWindow}
+    />
+  ) : null;
+
   if (!desktopState) {
     return (
-      <div className="flex h-full items-center justify-center bg-bg">
-        <Spinner />
+      <div className="flex h-full w-full flex-col overflow-hidden bg-bg text-fg">
+        {titleBar}
+        <div className="flex min-h-0 flex-1 items-center justify-center bg-bg">
+          <Spinner />
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="flex h-full w-full overflow-hidden bg-bg text-fg">
-      <Rail
-        servers={servers}
-        activeView={activeView}
-        mountedServerIds={mountedServerIds}
-        unreadByServer={unreadByServer}
-        voiceByServer={voiceByServer}
-        ringingByServer={ringingByServer}
-        onSelectServer={handleSelectServer}
-        onOpenConnect={() => setActiveView({ kind: "connect" })}
-        onOpenSettings={() => setActiveView({ kind: "settings" })}
-        onOpenServerMenu={(serverId, isConnected) => {
-          void window.irvcDesktop.openServerMenu(serverId, isConnected);
-        }}
-      />
+    <div className="flex h-full w-full flex-col overflow-hidden bg-bg text-fg">
+      {titleBar}
 
-      <div className="flex h-full min-w-0 flex-1 overflow-hidden">
-        {activeView.kind === "connect" && (
-          <ConnectView
-            servers={servers}
-            onConnected={handleConnected}
-            onSelectServer={handleSelectServer}
-            onRemoveServer={requestRemoveServer}
-          />
-        )}
+      <div className="flex min-h-0 w-full flex-1 overflow-hidden">
+        <Rail
+          servers={servers}
+          activeView={activeView}
+          mountedServerIds={mountedServerIds}
+          unreadByServer={unreadByServer}
+          voiceByServer={voiceByServer}
+          ringingByServer={ringingByServer}
+          faviconByServer={faviconByServer}
+          onSelectServer={handleSelectServer}
+          onOpenConnect={() => setActiveView({ kind: "connect" })}
+          onOpenSettings={() => setActiveView({ kind: "settings" })}
+          onOpenServerMenu={(serverId, isConnected) => {
+            void window.irvcDesktop.openServerMenu(serverId, isConnected);
+          }}
+        />
 
-        {activeView.kind === "settings" && (
-          <DesktopSettingsView
-            active={activeView.kind === "settings"}
-            settings={desktopState.settings}
-            servers={servers}
-            onClose={
-              returnServerId
-                ? () => setActiveView({ kind: "server", serverId: returnServerId })
-                : undefined
-            }
-            onUpdateSettings={handleUpdateSettings}
-            onRenameServer={handleRenameServer}
-            onSignOutServer={handleSignOutServer}
-            onRemoveServer={requestRemoveServer}
-          />
-        )}
-
-        {mountedServers.map((server) => {
-          const isActive = activeView.kind === "server" && activeView.serverId === server.id;
-          const reloadSeq = reloadSeqByServer[server.id] ?? 0;
-          return (
-            <ServerPane
-              key={`${server.id}:${reloadSeq}`}
-              serverId={server.id}
-              serverLabel={server.label}
-              client={getServerClient(server)}
-              active={isActive}
-              inviteToken={pendingInvites[server.id] ?? null}
-              onInviteConsumed={handleInviteConsumed}
-              onUnreadChange={handleUnreadChange}
-              onVoiceStateChange={handleVoiceStateChange}
-              onRingingChange={handleRingingChange}
+        <div className="flex h-full min-w-0 flex-1 overflow-hidden">
+          {activeView.kind === "connect" && (
+            <ConnectView
+              servers={servers}
+              faviconByServer={faviconByServer}
+              onConnected={handleConnected}
+              onSelectServer={handleSelectServer}
+              onRemoveServer={requestRemoveServer}
             />
-          );
-        })}
+          )}
+
+          {activeView.kind === "settings" && (
+            <DesktopSettingsView
+              active={activeView.kind === "settings"}
+              settings={desktopState.settings}
+              servers={servers}
+              faviconByServer={faviconByServer}
+              onClose={
+                returnServerId
+                  ? () => setActiveView({ kind: "server", serverId: returnServerId })
+                  : undefined
+              }
+              onUpdateSettings={handleUpdateSettings}
+              onRenameServer={handleRenameServer}
+              onSignOutServer={handleSignOutServer}
+              onRemoveServer={requestRemoveServer}
+            />
+          )}
+
+          {mountedServers.map((server) => {
+            const isActive = activeView.kind === "server" && activeView.serverId === server.id;
+            const reloadSeq = reloadSeqByServer[server.id] ?? 0;
+            return (
+              <ServerPane
+                key={`${server.id}:${reloadSeq}`}
+                serverId={server.id}
+                serverLabel={server.label}
+                client={getServerClient(server)}
+                active={isActive}
+                inviteToken={pendingInvites[server.id] ?? null}
+                onInviteConsumed={handleInviteConsumed}
+                onUnreadChange={handleUnreadChange}
+                onVoiceStateChange={handleVoiceStateChange}
+                onRingingChange={handleRingingChange}
+              />
+            );
+          })}
+        </div>
       </div>
 
       <RenameDialog
