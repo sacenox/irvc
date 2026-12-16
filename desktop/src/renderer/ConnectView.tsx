@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from "react";
 import { Trash2 } from "lucide-react";
 import { Button, Field, IconButton, TextInput } from "@irvc/ui";
-import { parseServerInput, serverMonogram } from "../main/server-url";
+import { parseServerInput } from "../main/server-url";
 import type { DesktopState, SavedServer } from "../shared/ipc";
+import ServerAvatar from "./ServerAvatar";
 
 const PROBE_TIMEOUT_MS = 5000;
 
@@ -73,11 +74,13 @@ async function probeServer(origin: string): Promise<{ ok: true } | { ok: false; 
 
 export default function ConnectView({
   servers,
+  faviconByServer,
   onConnected,
   onSelectServer,
   onRemoveServer,
 }: {
   servers: SavedServer[];
+  faviconByServer: Record<string, string | null>;
   onConnected: (server: SavedServer, inviteToken: string | null, nextState: DesktopState) => void;
   onSelectServer: (serverId: string) => void;
   onRemoveServer: (serverId: string) => void;
@@ -188,7 +191,11 @@ export default function ConnectView({
                       className="flex min-w-0 flex-1 items-center gap-2.5 rounded-sm text-left"
                     >
                       <span className="flex size-8 shrink-0 items-center justify-center rounded-md border border-line bg-raised text-xs font-semibold text-fg">
-                        {serverMonogram(server.label)}
+                        <ServerAvatar
+                          label={server.label}
+                          favicon={faviconByServer[server.id]}
+                          size="list"
+                        />
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-medium text-fg">

@@ -56,6 +56,7 @@ export interface DesktopBridge {
   selectServer: (id: string) => Promise<DesktopState>;
   renameServer: (id: string, label: string) => Promise<DesktopState>;
   removeServer: (id: string) => Promise<DesktopState>;
+  getServerFavicon: (serverId: string, force?: boolean) => Promise<string | null>;
   updateSettings: (patch: Partial<DesktopSettings>) => Promise<DesktopState>;
   setServerToken: (serverId: string, token: string | null) => Promise<void>;
   clearServerToken: (serverId: string) => Promise<void>;

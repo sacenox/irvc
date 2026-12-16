@@ -9,6 +9,8 @@ const bridge: DesktopBridge = {
   renameServer: (id: string, label: string) =>
     ipcRenderer.invoke("desktop:rename-server", id, label),
   removeServer: (id: string) => ipcRenderer.invoke("desktop:remove-server", id),
+  getServerFavicon: (serverId: string, force?: boolean) =>
+    ipcRenderer.invoke("desktop:get-server-favicon", serverId, force),
   updateSettings: (patch: Partial<DesktopSettings>) =>
     ipcRenderer.invoke("desktop:update-settings", patch),
   setServerToken: (serverId: string, token: string | null) =>

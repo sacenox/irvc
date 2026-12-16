@@ -134,7 +134,7 @@ export default function SettingsView({
   const { prefs, setMode, setPreset, setToken, setScheme, setSkittles } = theme;
 
   return (
-    <div className={cn("mx-auto w-full max-w-2xl space-y-6 p-4 md:p-6", className)}>
+    <div className={cn("mx-auto w-full max-w-xl space-y-8 px-5 py-6 md:px-6", className)}>
       {showApp && (
         <>
           <Section label="Appearance">
@@ -202,7 +202,7 @@ export default function SettingsView({
               label="skittles"
               checked={prefs.skittles}
               onChange={setSkittles}
-              className="-mx-2 w-auto"
+              className="-mx-2"
             />
             <Field label="palette">
               <Select
@@ -255,32 +255,32 @@ export default function SettingsView({
               label="typing indicator"
               checked={settings.typingIndicator}
               onChange={(v) => update({ typingIndicator: v })}
-              className="-mx-2 w-auto"
+              className="-mx-2"
             />
             <Toggle
               label="hide previews"
               checked={settings.hidePreviews}
               onChange={(v) => update({ hidePreviews: v })}
-              className="-mx-2 w-auto"
+              className="-mx-2"
             />
             <Toggle
               label="collapse previews by default"
               checked={settings.collapsePreviews}
               disabled={settings.hidePreviews}
               onChange={(v) => update({ collapsePreviews: v })}
-              className="-mx-2 w-auto"
+              className="-mx-2"
             />
             <Toggle
               label="render custom emojis"
               checked={settings.showCustomEmojis}
               onChange={(v) => update({ showCustomEmojis: v })}
-              className="-mx-2 w-auto"
+              className="-mx-2"
             />
             <Toggle
               label="emoji autocomplete (:)"
               checked={settings.emojiAutocomplete}
               onChange={(v) => update({ emojiAutocomplete: v })}
-              className="-mx-2 w-auto"
+              className="-mx-2"
             />
           </Section>
         </>
@@ -297,13 +297,13 @@ export default function SettingsView({
               label="join/leave tone"
               checked={settings.joinSound}
               onChange={(v) => update({ joinSound: v })}
-              className="-mx-2 w-auto"
+              className="-mx-2"
             />
             <Toggle
               label="ringing"
               checked={settings.ringSound}
               onChange={(v) => update({ ringSound: v })}
-              className="-mx-2 w-auto"
+              className="-mx-2"
             />
           </Section>
 
@@ -387,25 +387,25 @@ export default function SettingsView({
               label="echo cancellation"
               checked={settings.echoCancellation}
               onChange={(v) => update({ echoCancellation: v })}
-              className="-mx-2 w-auto"
+              className="-mx-2"
             />
             <Toggle
               label="noise suppression"
               checked={settings.noiseSuppression}
               onChange={(v) => update({ noiseSuppression: v })}
-              className="-mx-2 w-auto"
+              className="-mx-2"
             />
             <Toggle
               label="auto gain"
               checked={settings.autoGainControl}
               onChange={(v) => update({ autoGainControl: v })}
-              className="-mx-2 w-auto"
+              className="-mx-2"
             />
             <Toggle
               label="voice isolation"
               checked={settings.voiceIsolation}
               onChange={(v) => update({ voiceIsolation: v })}
-              className="-mx-2 w-auto"
+              className="-mx-2"
             />
           </Section>
         </>

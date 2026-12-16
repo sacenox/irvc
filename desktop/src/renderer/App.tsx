@@ -88,12 +88,37 @@ export default function App() {
   const [unreadByServer, setUnreadByServer] = useState<Record<string, number>>({});
   const [voiceByServer, setVoiceByServer] = useState<Record<string, boolean>>({});
   const [ringingByServer, setRingingByServer] = useState<Record<string, boolean>>({});
+  const [faviconByServer, setFaviconByServer] = useState<Record<string, string | null>>({});
   const [pendingInvites, setPendingInvites] = useState<Record<string, string>>({});
   const [renamingServerId, setRenamingServerId] = useState<string | null>(null);
   const [pendingRemove, setPendingRemove] = useState<SavedServer | null>(null);
   const [removing, setRemoving] = useState(false);
 
   const clientsRef = useRef<Map<string, { origin: string; client: ServerClient }>>(new Map());
+  const mountedRef = useRef(true);
+  const fetchedFaviconsRef = useRef<Map<string, string>>(new Map());
+  const faviconSeqRef = useRef<Map<string, number>>(new Map());
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const fetchServerFavicon = useCallback((serverId: string, force = false) => {
+    const seq = (faviconSeqRef.current.get(serverId) ?? 0) + 1;
+    faviconSeqRef.current.set(serverId, seq);
+    void window.irvcDesktop
+      .getServerFavicon(serverId, force)
+      .then((icon) => {
+        if (!mountedRef.current || faviconSeqRef.current.get(serverId) !== seq) return;
+        setFaviconByServer((prev) =>
+          prev[serverId] === icon ? prev : { ...prev, [serverId]: icon },
+        );
+      })
+      .catch(() => {});
+  }, []);
 
   const getServerClient = useCallback((server: SavedServer): ServerClient => {
     const existing = clientsRef.current.get(server.id);
@@ -173,7 +198,32 @@ export default function App() {
         clientsRef.current.delete(id);
       }
     }
-  }, [servers]);
+    for (const id of fetchedFaviconsRef.current.keys()) {
+      if (!serverIds.has(id)) {
+        fetchedFaviconsRef.current.delete(id);
+        faviconSeqRef.current.delete(id);
+      }
+    }
+    setFaviconByServer((prev) => {
+      let changed = false;
+      const next: Record<string, string | null> = {};
+      for (const [id, icon] of Object.entries(prev)) {
+        if (serverIds.has(id)) {
+          next[id] = icon;
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+    for (const server of servers) {
+      if (fetchedFaviconsRef.current.get(server.id) === server.origin) {
+        continue;
+      }
+      fetchedFaviconsRef.current.set(server.id, server.origin);
+      fetchServerFavicon(server.id, false);
+    }
+  }, [servers, fetchServerFavicon]);
 
   useEffect(() => {
     setUnreadByServer((prev) => {
@@ -228,20 +278,24 @@ export default function App() {
     });
   }, []);
 
-  const handleReloadServer = useCallback((serverId: string) => {
-    setDisconnectedIds((prev) => {
-      if (!prev.has(serverId)) return prev;
-      const next = new Set(prev);
-      next.delete(serverId);
-      return next;
-    });
-    setReloadSeqByServer((prev) => ({ ...prev, [serverId]: (prev[serverId] ?? 0) + 1 }));
-    setActiveView({ kind: "server", serverId });
-    setLastActiveServerId(serverId);
-    void window.irvcDesktop.selectServer(serverId).then((nextState) => {
-      setDesktopState(nextState);
-    });
-  }, []);
+  const handleReloadServer = useCallback(
+    (serverId: string) => {
+      setDisconnectedIds((prev) => {
+        if (!prev.has(serverId)) return prev;
+        const next = new Set(prev);
+        next.delete(serverId);
+        return next;
+      });
+      setReloadSeqByServer((prev) => ({ ...prev, [serverId]: (prev[serverId] ?? 0) + 1 }));
+      setActiveView({ kind: "server", serverId });
+      setLastActiveServerId(serverId);
+      fetchServerFavicon(serverId, true);
+      void window.irvcDesktop.selectServer(serverId).then((nextState) => {
+        setDesktopState(nextState);
+      });
+    },
+    [fetchServerFavicon],
+  );
 
   const handleDisconnectServer = useCallback(
     (serverId: string) => {
@@ -299,6 +353,14 @@ export default function App() {
       return next;
     });
     setRingingByServer((prev) => {
+      if (!(serverId in prev)) return prev;
+      const next = { ...prev };
+      delete next[serverId];
+      return next;
+    });
+    fetchedFaviconsRef.current.delete(serverId);
+    faviconSeqRef.current.delete(serverId);
+    setFaviconByServer((prev) => {
       if (!(serverId in prev)) return prev;
       const next = { ...prev };
       delete next[serverId];
@@ -563,6 +625,7 @@ export default function App() {
         unreadByServer={unreadByServer}
         voiceByServer={voiceByServer}
         ringingByServer={ringingByServer}
+        faviconByServer={faviconByServer}
         onSelectServer={handleSelectServer}
         onOpenConnect={() => setActiveView({ kind: "connect" })}
         onOpenSettings={() => setActiveView({ kind: "settings" })}
@@ -575,6 +638,7 @@ export default function App() {
         {activeView.kind === "connect" && (
           <ConnectView
             servers={servers}
+            faviconByServer={faviconByServer}
             onConnected={handleConnected}
             onSelectServer={handleSelectServer}
             onRemoveServer={requestRemoveServer}
@@ -586,6 +650,7 @@ export default function App() {
             active={activeView.kind === "settings"}
             settings={desktopState.settings}
             servers={servers}
+            faviconByServer={faviconByServer}
             onClose={
               returnServerId
                 ? () => setActiveView({ kind: "server", serverId: returnServerId })

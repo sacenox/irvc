@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from "react";
 import { Settings } from "lucide-react";
 import { Button, Section, SettingsView, TextInput, Toggle } from "@irvc/ui";
-import { serverMonogram } from "../main/server-url";
 import type { DesktopSettings, SavedServer } from "../shared/ipc";
+import ServerAvatar from "./ServerAvatar";
 
 const SHORTCUTS: ReadonlyArray<{ action: string; keys: ReadonlyArray<string>; sep?: string }> = [
   { action: "switch to server 1 to 9", keys: ["Ctrl+1", "Ctrl+9"], sep: ".." },
@@ -17,6 +17,7 @@ export default function DesktopSettingsView({
   active,
   settings,
   servers,
+  faviconByServer,
   onClose,
   onUpdateSettings,
   onRenameServer,
@@ -26,6 +27,7 @@ export default function DesktopSettingsView({
   active: boolean;
   settings: DesktopSettings;
   servers: SavedServer[];
+  faviconByServer: Record<string, string | null>;
   onClose?: () => void;
   onUpdateSettings: (patch: Partial<DesktopSettings>) => void;
   onRenameServer: (serverId: string, label: string) => Promise<void>;
@@ -93,7 +95,7 @@ export default function DesktopSettingsView({
               hint="when off, switching servers disconnects inactive ones to save memory and server resources. when on, all saved servers stay connected for instant switching and live unread badges."
               checked={settings.keepServersConnected}
               onChange={(checked) => onUpdateSettings({ keepServersConnected: checked })}
-              className="-mx-2 w-auto"
+              className="-mx-2"
             />
           </Section>
 
@@ -152,7 +154,11 @@ export default function DesktopSettingsView({
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex min-w-0 flex-1 items-center gap-2.5">
                             <span className="flex size-8 shrink-0 items-center justify-center rounded-md border border-line bg-raised text-xs font-semibold text-fg">
-                              {serverMonogram(server.label)}
+                              <ServerAvatar
+                                label={server.label}
+                                favicon={faviconByServer[server.id]}
+                                size="list"
+                              />
                             </span>
                             <div className="min-w-0 flex-1">
                               <div className="truncate text-sm font-medium text-fg">

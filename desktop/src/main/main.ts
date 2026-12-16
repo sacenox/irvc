@@ -7,6 +7,7 @@ import {
   desktopCapturer,
   ipcMain,
   nativeTheme,
+  net,
   safeStorage,
   session,
   shell,
@@ -18,6 +19,7 @@ import type {
   ServerMenuEvent,
 } from "../shared/ipc";
 import { AuthBridge, resolveTokensPath } from "./auth-bridge";
+import { FaviconCache } from "./favicon";
 import { APP_ORIGIN, appUrl, handleAppProtocol, registerAppScheme } from "./protocol";
 import { parseServerInput } from "./server-url";
 import { DesktopStore, resolveStatePath } from "./store";
@@ -163,7 +165,7 @@ function emitServerMenuAction(serverId: string, action: ServerMenuAction): void 
   mainWindow.webContents.send("desktop:server-menu-action", payload);
 }
 
-function registerIpc(store: DesktopStore, authBridge: AuthBridge): void {
+function registerIpc(store: DesktopStore, authBridge: AuthBridge, favicons: FaviconCache): void {
   ipcMain.handle("desktop:get-state", (event) => {
     assertAppSender(event);
     return store.getRendererState();
@@ -207,11 +209,25 @@ function registerIpc(store: DesktopStore, authBridge: AuthBridge): void {
   ipcMain.handle("desktop:remove-server", (event, id: string) => {
     assertAppSender(event);
     const serverId = String(id);
+    const removed = store.getServer(serverId);
     store.removeServer(serverId);
+    if (removed) {
+      favicons.delete(removed.origin);
+    }
     authBridge.clearToken(serverId);
     authBridge.syncServers(store.getState().servers);
     return store.getRendererState();
   });
+
+  ipcMain.handle(
+    "desktop:get-server-favicon",
+    async (event, serverId: string, force?: boolean): Promise<string | null> => {
+      assertAppSender(event);
+      const server = store.getServer(String(serverId));
+      if (!server) return null;
+      return favicons.get(server.origin, Boolean(force));
+    },
+  );
 
   ipcMain.handle("desktop:update-settings", (event, patch: Partial<DesktopSettings>) => {
     assertAppSender(event);
@@ -328,11 +344,23 @@ if (gotLock) {
     const userDataDir = app.getPath("userData");
     const store = new DesktopStore(resolveStatePath(userDataDir));
     const authBridge = new AuthBridge(resolveTokensPath(userDataDir), safeStorage);
+    const faviconFetch: typeof fetch = (input, init) => {
+      if (typeof net?.fetch === "function") {
+        const target =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input;
+        return net.fetch(target, {
+          ...init,
+          bypassCustomProtocolHandlers: true,
+        });
+      }
+      return fetch(input, init);
+    };
+    const favicons = new FaviconCache(faviconFetch);
     authBridge.syncServers(store.getState().servers);
     authBridge.installWebRequestHook(session.defaultSession);
     configureSessionPermissions(session.defaultSession);
 
-    registerIpc(store, authBridge);
+    registerIpc(store, authBridge, favicons);
     createMainWindow(store);
   });
 }
