@@ -1,10 +1,4 @@
-import {
-  Fragment,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  type MouseEvent as ReactMouseEvent,
-} from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef } from "react";
 import { CornerDownRight, MessageSquare, MoreHorizontal } from "lucide-react";
 import { cn } from "cn";
 import { Button, IconButton, TextArea } from "../ui";
@@ -579,27 +573,16 @@ function Row({
       label="message actions"
       size="sm"
       className={cn(
-        "size-6",
-        active
-          ? "bg-raised text-fg"
-          : quiet
-            ? "text-faint/60 group-hover:text-muted hover:text-fg focus-visible:text-fg"
-            : "text-faint",
+        "msg-actions-trigger",
+        active ? "bg-raised text-fg" : quiet ? "msg-actions-trigger-quiet" : "text-faint",
       )}
       onClick={(e) => onSelect(e.currentTarget)}
     >
-      <MoreHorizontal size={14} />
+      <MoreHorizontal className="msg-actions-icon" />
     </IconButton>
   );
 
   const chips = [...chipsOf(m.reactions)].filter(([, who]) => who.length > 0);
-
-  const handleRowClick = (e: ReactMouseEvent<HTMLDivElement>) => {
-    if (editing) return;
-    if (!window.getSelection()?.isCollapsed) return;
-    if ((e.target as HTMLElement).closest("a,button,video,textarea,input")) return;
-    onSelect(e.currentTarget);
-  };
 
   const editForm = (
     <div className="py-1 pl-5 md:pl-8">
@@ -643,7 +626,6 @@ function Row({
             type="button"
             title={`${key} — ${who.join(", ")}`}
             onClick={(e) => {
-              e.stopPropagation();
               if (onReact) onReact(key);
               else onSelect(e.currentTarget);
             }}
@@ -696,11 +678,7 @@ function Row({
     return (
       <div
         data-msg-id={m.id}
-        onClick={handleRowClick}
-        className={cn(
-          "group px-3 py-1 transition-colors md:px-4",
-          (active || highlighted) && "bg-raised",
-        )}
+        className={cn("msg-action-row group", (active || highlighted) && "bg-raised")}
       >
         {editing ? (
           editForm
@@ -717,7 +695,7 @@ function Row({
             {!!m.editedAt && (
               <span className="shrink-0 text-[0.7rem] not-italic text-faint">(edited)</span>
             )}
-            <span className="-my-0.5 shrink-0 not-italic">{menuButton(false)}</span>
+            <span className="msg-actions-slot not-italic">{menuButton(false)}</span>
           </div>
         )}
         {chipsList}
@@ -732,10 +710,10 @@ function Row({
     <div
       data-msg-id={m.id}
       data-reply={isReply ? (adjacentReply ? "adjacent" : "quoted") : undefined}
-      onClick={handleRowClick}
       className={cn(
-        "group relative flex gap-2 px-3 py-0.5 transition-colors md:px-4",
-        isReply && "py-1",
+        "msg-row group",
+        grouped && "msg-row-grouped",
+        isReply && "msg-row-reply",
         mentioned
           ? "bg-accent/10"
           : active || highlighted
@@ -792,13 +770,15 @@ function Row({
             </span>
             <Time ts={m.createdAt} className="text-[0.7rem] text-faint" />
             {!!m.editedAt && <span className="text-[0.7rem] text-faint">(edited)</span>}
-            <span className="ml-auto -my-0.5">{menuButton(false)}</span>
+            {!editing && (
+              <span className="msg-actions-slot ml-auto self-center">{menuButton(false)}</span>
+            )}
           </div>
         )}
         {editing ? (
           editForm
         ) : (
-          <div className={cn("md pl-5 md:pl-8", grouped && "pr-8")}>
+          <div className={cn("md pl-5 md:pl-8", grouped && "msg-body-grouped")}>
             <Markdown text={m.body} collapsed={collapsed} onToggle={onToggleImages} />
           </div>
         )}
@@ -809,7 +789,7 @@ function Row({
             onToggle={onTogglePreview}
           />
         )}
-        {grouped && <span className="absolute top-0 right-3 md:right-4">{menuButton(true)}</span>}
+        {grouped && !editing && <span className="msg-actions-grouped">{menuButton(true)}</span>}
         {chipsList}
         {threadSummary}
       </div>

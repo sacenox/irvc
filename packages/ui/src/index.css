@@ -265,6 +265,73 @@
     @apply font-medium text-accent;
   }
 
+  .msg-row {
+    @apply relative flex gap-2 px-3 py-0.5 transition-colors md:px-4;
+  }
+  .msg-row-reply {
+    @apply py-1;
+  }
+  .msg-action-row {
+    @apply px-3 py-1 transition-colors md:px-4;
+  }
+  .msg-actions-slot {
+    @apply -my-0.5 shrink-0;
+  }
+  .msg-actions-grouped {
+    @apply absolute top-0 right-3 md:right-4;
+  }
+  .msg-body-grouped {
+    @apply pr-8;
+  }
+  .msg-actions-trigger {
+    @apply relative size-6;
+  }
+  .msg-actions-trigger-quiet {
+    @apply text-faint/60 group-hover:text-muted hover:text-fg focus-visible:text-fg;
+  }
+  .msg-actions-icon {
+    @apply size-3.5;
+  }
+  @media (width < 48rem), (pointer: coarse) {
+    .msg-row {
+      @apply pt-1.5 pb-1;
+    }
+    .msg-row-grouped {
+      @apply min-h-10 py-1.5;
+    }
+    .msg-row-reply {
+      @apply py-1.5;
+    }
+    .msg-action-row {
+      @apply py-1.5;
+    }
+    .msg-actions-slot {
+      @apply my-0;
+    }
+    .msg-actions-grouped {
+      @apply top-1.5;
+    }
+    .msg-body-grouped {
+      @apply pr-10;
+    }
+    .msg-actions-trigger {
+      @apply size-7;
+    }
+    .msg-actions-trigger::after {
+      content: "";
+      position: absolute;
+      inset-block: -0.375rem;
+      inset-inline-start: -0.625rem;
+      inset-inline-end: -0.75rem;
+    }
+    .msg-actions-trigger-quiet {
+      @apply text-faint;
+    }
+    .msg-actions-icon {
+      @apply size-4;
+    }
+  }
+
   .badge {
     @apply inline-flex min-w-5 shrink-0 items-center justify-center rounded-full bg-accent px-1.5 font-mono text-[0.7rem] leading-5 font-semibold tabular-nums text-accent-fg;
   }
