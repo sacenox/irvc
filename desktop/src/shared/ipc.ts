@@ -50,6 +50,12 @@ export interface ServerMenuEvent {
   action: ServerMenuAction;
 }
 
+export interface WindowState {
+  maximized: boolean;
+  fullscreen: boolean;
+  showControls: boolean;
+}
+
 export interface DesktopBridge {
   getState: () => Promise<DesktopState>;
   saveServer: (input: string, label?: string) => Promise<SaveServerResult>;
@@ -62,6 +68,11 @@ export interface DesktopBridge {
   clearServerToken: (serverId: string) => Promise<void>;
   openServerMenu: (serverId: string, isConnected: boolean) => Promise<void>;
   onServerMenuAction: (cb: (event: ServerMenuEvent) => void) => () => void;
+  getWindowState: () => Promise<WindowState>;
+  onWindowStateChange: (cb: (state: WindowState) => void) => () => void;
+  minimizeWindow: () => Promise<void>;
+  toggleMaximizeWindow: () => Promise<void>;
+  closeWindow: () => Promise<void>;
   setWindowTitle: (title: string) => Promise<void>;
   setWindowBackground: (color: string) => Promise<void>;
   setNativeTheme: (mode: "light" | "dark") => Promise<void>;

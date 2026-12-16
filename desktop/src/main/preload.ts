@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { DesktopBridge, DesktopSettings, ServerMenuEvent } from "../shared/ipc";
+import type { DesktopBridge, DesktopSettings, ServerMenuEvent, WindowState } from "../shared/ipc";
 
 const bridge: DesktopBridge = {
   getState: () => ipcRenderer.invoke("desktop:get-state"),
@@ -28,6 +28,19 @@ const bridge: DesktopBridge = {
       ipcRenderer.removeListener("desktop:server-menu-action", handler);
     };
   },
+  getWindowState: () => ipcRenderer.invoke("desktop:get-window-state"),
+  onWindowStateChange: (cb: (state: WindowState) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, state: WindowState) => {
+      cb(state);
+    };
+    ipcRenderer.on("desktop:window-state", handler);
+    return () => {
+      ipcRenderer.removeListener("desktop:window-state", handler);
+    };
+  },
+  minimizeWindow: () => ipcRenderer.invoke("desktop:minimize-window"),
+  toggleMaximizeWindow: () => ipcRenderer.invoke("desktop:toggle-maximize-window"),
+  closeWindow: () => ipcRenderer.invoke("desktop:close-window"),
   setWindowTitle: (title: string) => ipcRenderer.invoke("desktop:set-window-title", title),
   setWindowBackground: (color: string) =>
     ipcRenderer.invoke("desktop:set-window-background", color),
