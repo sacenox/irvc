@@ -6,9 +6,9 @@ a small group of people. It sits somewhere between IRC and Discord.
 Discord, Slack, and other chat and voice applications are expensive or gather
 user data. irvc is one Go binary and one SQLite file on a server you own.
 
-[![irvc in use: chat, mentions, a voice channel with a screen share, a group chat, a video call, and themes](docs/showcase.webp)](docs/showcase.mp4)
+[![irvc in use: real-time chat, threads, search, LiveKit voice and screen share, video calls, Tuxedo and 357+ themes, desktop and mobile](docs/showcase.webp)](docs/showcase.mp4)
 
-The same 48 seconds as a video you can pause: [docs/showcase.mp4](docs/showcase.mp4).
+The same 50 seconds as a video you can pause: [docs/showcase.mp4](docs/showcase.mp4).
 
 ## What it does
 
