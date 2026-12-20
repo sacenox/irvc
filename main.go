@@ -182,10 +182,18 @@ func apiHeadersMiddleware(c *gin.Context) {
 	c.Next()
 }
 
+func (s *Server) maxUpload() int64 {
+	if s.cfg != nil && s.cfg.MaxUpload > 0 {
+		return s.cfg.MaxUpload
+	}
+	return defaultMaxUpload
+}
+
 func (s *Server) handleInfo(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"apiVersion":   currentAPIVersion,
 		"emailEnabled": s.emailEnabled(),
+		"maxUpload":    s.maxUpload(),
 	})
 }
 
