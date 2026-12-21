@@ -73,9 +73,10 @@ func TestAPIInfoVersioningAndCORS(t *testing.T) {
 		}
 		assertCORSAndVersionHeaders(t, w.Header())
 		var body struct {
-			APIVersion int `json:"apiVersion"`
+			APIVersion int   `json:"apiVersion"`
+			MaxUpload  int64 `json:"maxUpload"`
 		}
-		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body.APIVersion != 1 {
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body.APIVersion != 1 || body.MaxUpload != defaultMaxUpload {
 			t.Fatalf("GET %s body: %s (err=%v)", path, w.Body.String(), err)
 		}
 	}

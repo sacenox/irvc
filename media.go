@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
+	"mime/multipart"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -12,6 +14,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 )
+
+const maxMultipartOverhead int64 = 64 << 10
 
 var mediaExt = map[string]string{
 	"image/png":  ".png",
@@ -74,51 +78,119 @@ func uploadLimitMessage(limit int64) string {
 }
 
 func (s *Server) handleUpload(c *gin.Context) {
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, s.cfg.MaxUpload)
-	file, err := c.FormFile("file")
+	limit := s.maxUpload()
+	maxBody := limit
+	if maxBody <= math.MaxInt64-maxMultipartOverhead {
+		maxBody += maxMultipartOverhead
+	} else {
+		maxBody = math.MaxInt64
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBody)
+	mr, err := c.Request.MultipartReader()
 	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid upload"})
+		return
+	}
+	var part *multipart.Part
+	for {
+		p, err := mr.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			var tooBig *http.MaxBytesError
+			if errors.As(err, &tooBig) {
+				c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": uploadLimitMessage(limit)})
+				return
+			}
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid upload"})
+			return
+		}
+		if p.FormName() == "file" {
+			part = p
+			break
+		}
+		_ = p.Close()
+	}
+	if part == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid upload"})
+		return
+	}
+	defer part.Close()
+
+	readCap := limit
+	if readCap < math.MaxInt64 {
+		readCap++
+	}
+	lr := io.LimitReader(part, readCap)
+	head := make([]byte, 512)
+	n, err := io.ReadFull(lr, head)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
-			c.JSON(http.StatusRequestEntityTooLarge, gin.H{
-				"error": uploadLimitMessage(s.cfg.MaxUpload),
-			})
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": uploadLimitMessage(limit)})
 			return
 		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid upload"})
 		return
 	}
-	f, err := file.Open()
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "open"})
+	if int64(n) > limit {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": uploadLimitMessage(limit)})
 		return
 	}
-	defer f.Close()
-	head := make([]byte, 512)
-	n, err := io.ReadFull(f, head)
-	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "read"})
-		return
-	}
-	ext := uploadExt(file.Filename, head[:n])
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "read"})
-		return
-	}
-	name := randToken() + ext
-	dstPath := filepath.Join(s.cfg.MediaDir, name)
-	dst, err := os.Create(dstPath)
+
+	ext := uploadExt(part.FileName(), head[:n])
+	dst, err := os.CreateTemp(s.cfg.MediaDir, ".upload-*")
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "write"})
 		return
 	}
-	if _, err := io.Copy(dst, f); err != nil {
-		dst.Close()
-		_ = os.Remove(dstPath)
+	tmpPath := dst.Name()
+	cleanup := func() {
+		_ = dst.Close()
+		_ = os.Remove(tmpPath)
+	}
+	if n > 0 {
+		if _, err := dst.Write(head[:n]); err != nil {
+			cleanup()
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "write"})
+			return
+		}
+	}
+	written, err := io.Copy(dst, lr)
+	if err != nil {
+		cleanup()
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": uploadLimitMessage(limit)})
+			return
+		}
+		if errors.Is(err, io.ErrUnexpectedEOF) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid upload"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "write"})
+		return
+	}
+	if int64(n)+written > limit {
+		cleanup()
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": uploadLimitMessage(limit)})
+		return
+	}
+	if err := dst.Chmod(0o644); err != nil {
+		cleanup()
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "write"})
 		return
 	}
 	if err := dst.Close(); err != nil {
-		_ = os.Remove(dstPath)
+		_ = os.Remove(tmpPath)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "write"})
+		return
+	}
+	name := randToken() + ext
+	dstPath := filepath.Join(s.cfg.MediaDir, name)
+	if err := os.Rename(tmpPath, dstPath); err != nil {
+		_ = os.Remove(tmpPath)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "write"})
 		return
 	}

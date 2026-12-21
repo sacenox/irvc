@@ -21,6 +21,14 @@ export function uploadMarkdown(name: string, url: string) {
   return isInlineMedia(url) ? `![${label}](${url})` : `[${label}](${url})`;
 }
 
+export function uploadLimitMessage(limit: number) {
+  const mib = 1024 * 1024;
+  if (limit >= mib && limit % mib === 0) return `file is larger than ${limit / mib} MB`;
+  if (limit >= mib) return `file is larger than ${(limit / mib).toFixed(1)} MB`;
+  if (limit >= 1024) return `file is larger than ${Math.floor(limit / 1024)} KB`;
+  return `file is larger than ${limit} bytes`;
+}
+
 export function hasMedia(body: string) {
   for (const m of body.matchAll(embedPattern)) {
     if (!isUploadedFile(m[2])) return true;

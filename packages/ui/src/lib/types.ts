@@ -10,6 +10,7 @@ export interface User {
 export interface ServerInfo {
   apiVersion: number;
   emailEnabled: boolean;
+  maxUpload?: number;
 }
 
 export interface RecoverySettings {

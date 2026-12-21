@@ -6,9 +6,9 @@ a small group of people. It sits somewhere between IRC and Discord.
 Discord, Slack, and other chat and voice applications are expensive or gather
 user data. irvc is one Go binary and one SQLite file on a server you own.
 
-[![irvc in use: chat, mentions, a voice channel with a screen share, a group chat, a video call, and themes](docs/showcase.webp)](docs/showcase.mp4)
+[![irvc in use: real-time chat, threads, search, LiveKit voice and screen share, video calls, Tuxedo and 357+ themes, desktop and mobile](docs/showcase.webp)](docs/showcase.mp4)
 
-The same 48 seconds as a video you can pause: [docs/showcase.mp4](docs/showcase.mp4).
+The same 50 seconds as a video you can pause: [docs/showcase.mp4](docs/showcase.mp4).
 
 ## What it does
 
@@ -195,7 +195,7 @@ irvc reads its configuration from the environment.
 | `IRVC_MEDIA_DIR` | `media` | Where uploads are stored. |
 | `IRVC_EMOJI_DIR` | `emojis` | Directory of local custom emoji images (see [emojis/README.md](emojis/README.md)). |
 | `IRVC_CUSTOM_EMOJIS` | `true` | Enables custom emojis server-wide (`false` disables pack and upload emojis). |
-| `IRVC_MAX_UPLOAD` | `8388608` | Largest upload, in bytes. |
+| `IRVC_MAX_UPLOAD` | `67108864` | Largest upload, in bytes (64 MiB). If running behind a reverse proxy with a request body cap (such as nginx `client_max_body_size` or Caddy `request_body`), allow at least slightly more than `IRVC_MAX_UPLOAD`. |
 | `IRVC_LIVEKIT_URL` | none | The LiveKit URL the browser connects to. |
 | `IRVC_LIVEKIT_API_KEY` | none | Must match a key in `livekit.yaml`. |
 | `IRVC_LIVEKIT_SECRET` | none | Must match that key's secret. |
