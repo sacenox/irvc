@@ -1,5 +1,6 @@
 import { createContext, useContext, type ReactNode } from "react";
-import type { CustomEmoji, Gif, User } from "./types";
+import { uploadLimitMessage } from "./media";
+import type { CustomEmoji, Gif, ServerInfo, User } from "./types";
 
 export class ApiError extends Error {
   status: number;
@@ -113,7 +114,27 @@ export function createServerClient(options: ServerClientOptions): ServerClient {
     return res.gifs;
   }
 
-  function upload(file: File, onProgress?: (percent: number) => void): Promise<UploadedFile> {
+  let maxUploadPromise: Promise<number | null> | null = null;
+
+  function fetchMaxUpload(): Promise<number | null> {
+    if (!maxUploadPromise) {
+      maxUploadPromise = api<ServerInfo>("/info")
+        .then((info) =>
+          typeof info.maxUpload === "number" && info.maxUpload > 0 ? info.maxUpload : null,
+        )
+        .catch(() => {
+          maxUploadPromise = null;
+          return null;
+        });
+    }
+    return maxUploadPromise;
+  }
+
+  async function upload(file: File, onProgress?: (percent: number) => void): Promise<UploadedFile> {
+    const maxUpload = await fetchMaxUpload();
+    if (maxUpload !== null && file.size > maxUpload) {
+      throw new ApiError(uploadLimitMessage(maxUpload), 413);
+    }
     return new Promise((resolve, reject) => {
       const form = new FormData();
       form.append("file", file);
@@ -138,7 +159,13 @@ export function createServerClient(options: ServerClientOptions): ServerClient {
           const body = JSON.parse(xhr.responseText) as { error?: string };
           reject(new ApiError(body.error ?? (xhr.statusText || "upload failed"), xhr.status));
         } catch {
-          reject(new ApiError(xhr.statusText || "upload failed", xhr.status));
+          const fallback =
+            xhr.status === 413
+              ? maxUpload !== null
+                ? uploadLimitMessage(maxUpload)
+                : "file is too large"
+              : xhr.statusText || "upload failed";
+          reject(new ApiError(fallback, xhr.status));
         }
       };
       xhr.onerror = () => reject(new ApiError("upload failed", 0));

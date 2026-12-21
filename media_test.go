@@ -218,12 +218,32 @@ func TestUploadAndInlineMediaDisplay(t *testing.T) {
 	}
 }
 
+func TestDefaultMaxUpload(t *testing.T) {
+	t.Setenv("IRVC_MAX_UPLOAD", "")
+	cfg := LoadConfig()
+	if cfg.MaxUpload != 64<<20 {
+		t.Fatalf("default MaxUpload: got %d, want %d", cfg.MaxUpload, int64(64<<20))
+	}
+	t.Setenv("IRVC_MAX_UPLOAD", "52428800")
+	cfg = LoadConfig()
+	if cfg.MaxUpload != 52428800 {
+		t.Fatalf("env MaxUpload: got %d, want 52428800", cfg.MaxUpload)
+	}
+}
+
 func TestUploadMaxUploadEnforced(t *testing.T) {
 	s, r := mediaTestServer(t, 1024)
-	big := bytes.Repeat([]byte("a"), 2048)
-	w := uploadFileReq(t, s, r, "ana", "big.zip", big)
+
+	over := bytes.Repeat([]byte("a"), 1025)
+	w := uploadFileReq(t, s, r, "ana", "big.zip", over)
 	if w.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("oversized upload: got %d %s, want 413", w.Code, w.Body.String())
+	}
+	var errResp struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &errResp); err != nil || errResp.Error != "file is larger than 1 KB" {
+		t.Fatalf("oversized upload error: got %q (err=%v)", w.Body.String(), err)
 	}
 	entries, err := os.ReadDir(s.cfg.MediaDir)
 	if err != nil {
@@ -231,6 +251,78 @@ func TestUploadMaxUploadEnforced(t *testing.T) {
 	}
 	if len(entries) != 0 {
 		t.Fatalf("oversized upload left %d files behind", len(entries))
+	}
+
+	exact := bytes.Repeat([]byte("b"), 1024)
+	w = uploadFileReq(t, s, r, "ana", "exact.bin", exact)
+	if w.Code != http.StatusOK {
+		t.Fatalf("exact-limit upload: got %d %s, want 200", w.Code, w.Body.String())
+	}
+	var okResp struct {
+		URL string `json:"url"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &okResp); err != nil {
+		t.Fatalf("decode exact upload: %v", err)
+	}
+	dlReq := httptest.NewRequest(http.MethodGet, okResp.URL, nil)
+	dlReq.AddCookie(&http.Cookie{Name: cookieName, Value: s.sign("ana")})
+	dl := httptest.NewRecorder()
+	r.ServeHTTP(dl, dlReq)
+	if dl.Code != http.StatusOK || !bytes.Equal(dl.Body.Bytes(), exact) {
+		t.Fatalf("exact download failed: code=%d len=%d", dl.Code, dl.Body.Len())
+	}
+}
+
+func TestUploadSmallLimitAndTruncatedBody(t *testing.T) {
+	s, r := mediaTestServer(t, 100)
+
+	w := uploadFileReq(t, s, r, "ana", "too-big.txt", bytes.Repeat([]byte("x"), 101))
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("101-byte upload with 100-byte limit: got %d %s, want 413", w.Code, w.Body.String())
+	}
+
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	_ = mw.WriteField("note", "ignored")
+	part, err := mw.CreateFormFile("file", "ok.txt")
+	if err != nil {
+		t.Fatalf("create form file: %v", err)
+	}
+	exact := bytes.Repeat([]byte("y"), 100)
+	_, _ = part.Write(exact)
+	_ = mw.Close()
+
+	req := httptest.NewRequest(http.MethodPost, "/api/upload", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.AddCookie(&http.Cookie{Name: cookieName, Value: s.sign("ana")})
+	okW := httptest.NewRecorder()
+	r.ServeHTTP(okW, req)
+	if okW.Code != http.StatusOK {
+		t.Fatalf("100-byte upload with preceding field: got %d %s, want 200", okW.Code, okW.Body.String())
+	}
+
+	s2, r2 := mediaTestServer(t, 4096)
+	var trunc bytes.Buffer
+	tmw := multipart.NewWriter(&trunc)
+	tpart, err := tmw.CreateFormFile("file", "cut.bin")
+	if err != nil {
+		t.Fatalf("create truncated form file: %v", err)
+	}
+	_, _ = tpart.Write(bytes.Repeat([]byte("z"), 1024))
+	treq := httptest.NewRequest(http.MethodPost, "/api/upload", &trunc)
+	treq.Header.Set("Content-Type", tmw.FormDataContentType())
+	treq.AddCookie(&http.Cookie{Name: cookieName, Value: s2.sign("ana")})
+	tw := httptest.NewRecorder()
+	r2.ServeHTTP(tw, treq)
+	if tw.Code != http.StatusBadRequest {
+		t.Fatalf("truncated upload: got %d %s, want 400", tw.Code, tw.Body.String())
+	}
+	entries, err := os.ReadDir(s2.cfg.MediaDir)
+	if err != nil {
+		t.Fatalf("read media dir: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("truncated upload left %d files behind", len(entries))
 	}
 }
 

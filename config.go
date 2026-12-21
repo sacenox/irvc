@@ -7,6 +7,8 @@ import (
 	"strings"
 )
 
+const defaultMaxUpload int64 = 64 << 20
+
 type Config struct {
 	ListenAddr    string
 	DBPath        string
@@ -35,7 +37,7 @@ func LoadConfig() *Config {
 		MediaDir:      env("IRVC_MEDIA_DIR", "media"),
 		EmojiDir:      env("IRVC_EMOJI_DIR", "emojis"),
 		CustomEmojis:  envBool("IRVC_CUSTOM_EMOJIS", true),
-		MaxUpload:     envInt("IRVC_MAX_UPLOAD", 8<<20),
+		MaxUpload:     envInt("IRVC_MAX_UPLOAD", defaultMaxUpload),
 		GiphyKey:      os.Getenv("IRVC_GIPHY_API_KEY"),
 		ResendAPIKey:  strings.TrimSpace(os.Getenv("IRVC_RESEND_API_KEY")),
 		EmailFrom:     strings.TrimSpace(env("IRVC_EMAIL_FROM", "")),
