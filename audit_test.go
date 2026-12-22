@@ -244,3 +244,23 @@ func TestForwardedForOnlyTrustedFromLoopback(t *testing.T) {
 		}
 	}
 }
+
+func TestEditedMessagesDropUnlinkedMedia(t *testing.T) {
+	s, r := groupServer(t)
+	s.cfg.MediaDir = t.TempDir()
+	general := s.channelID(t, "general")
+	for _, name := range []string{"gone.png", "kept.png"} {
+		if err := os.WriteFile(filepath.Join(s.cfg.MediaDir, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var author string
+	s.db.QueryRow(`SELECT username FROM users WHERE id = 1`).Scan(&author)
+	id := s.send(t, r, author, general, "![a](/api/media/gone.png) ![b](/api/media/kept.png)")
+	s.want(t, r, http.StatusOK, author, "PATCH", fmt.Sprintf("/api/messages/%d", id), `{"body":"![b](/api/media/kept.png)"}`)
+	for name, want := range map[string]bool{"gone.png": false, "kept.png": true} {
+		if _, err := os.Stat(filepath.Join(s.cfg.MediaDir, name)); (err == nil) != want {
+			t.Fatalf("%s: err=%v, want exists=%v", name, err, want)
+		}
+	}
+}

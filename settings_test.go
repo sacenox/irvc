@@ -264,3 +264,31 @@ func TestUserScopedFanOut(t *testing.T) {
 		t.Fatalf("bob got ana's settings %+v", got)
 	}
 }
+
+func TestThreadReplyKeepsChannelUnread(t *testing.T) {
+	s, r, general := prefsServer(t)
+	rows, err := s.db.Query(`SELECT username FROM users ORDER BY id LIMIT 2`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for rows.Next() {
+		var name string
+		rows.Scan(&name)
+		names = append(names, name)
+	}
+	rows.Close()
+	root := s.send(t, r, names[1], general, "unseen root")
+	cursor := func() int {
+		return s.count(t, `SELECT COALESCE(MAX(last_read_message_id), 0) FROM read_state
+			WHERE channel_id = ? AND user_id = (SELECT id FROM users WHERE username = ?)`, general, names[0])
+	}
+	s.sendThreadReply(t, r, names[0], general, root, "reply")
+	if got := cursor(); got != 0 {
+		t.Fatalf("thread reply moved the read cursor to %d", got)
+	}
+	sent := s.send(t, r, names[0], general, "top level")
+	if got := cursor(); got != int(sent) {
+		t.Fatalf("cursor = %d, want %d", got, sent)
+	}
+}

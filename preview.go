@@ -662,6 +662,9 @@ func (s *Server) refreshPreview(msgID int64) {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return
 	}
+	replaced := map[string]bool{}
+	addMediaNames(replaced, raw.String)
+	s.removeOrphanedMedia(replaced)
 	if (old != nil && old.Kind == kindCard) || (next != nil && next.Kind == kindCard) {
 		s.broadcastMessage(msgID, channelID)
 	}
