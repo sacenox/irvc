@@ -23,6 +23,7 @@ export interface ServerClientOptions {
   onAuthToken?: (token: string | null) => Promise<void> | void;
   enableBuildReload?: boolean;
   enableDocumentTitle?: boolean;
+  syncAppPrefs?: boolean;
 }
 
 export interface ServerClient {
@@ -32,6 +33,7 @@ export interface ServerClient {
   apiBase: string;
   enableBuildReload: boolean;
   enableDocumentTitle: boolean;
+  syncAppPrefs: boolean;
   api: <T>(path: string, init?: RequestInit) => Promise<T>;
   gifs: (query: string) => Promise<Gif[]>;
   upload: (file: File, onProgress?: (percent: number) => void) => Promise<UploadedFile>;
@@ -52,6 +54,7 @@ export function createServerClient(options: ServerClientOptions): ServerClient {
   const credentials: RequestCredentials = options.authMode === "cookie" ? "same-origin" : "omit";
   const enableBuildReload = options.enableBuildReload ?? false;
   const enableDocumentTitle = options.enableDocumentTitle ?? false;
+  const syncAppPrefs = options.syncAppPrefs ?? false;
 
   async function api<T>(path: string, init?: RequestInit): Promise<T> {
     const method = (init?.method ?? "GET").toUpperCase();
@@ -232,6 +235,7 @@ export function createServerClient(options: ServerClientOptions): ServerClient {
     apiBase,
     enableBuildReload,
     enableDocumentTitle,
+    syncAppPrefs,
     api,
     gifs,
     upload,

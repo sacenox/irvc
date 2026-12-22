@@ -44,18 +44,12 @@ import { firstChannel, isChat } from "../lib/channels";
 import { createDrafts } from "../lib/drafts";
 import { EmojiContext } from "../lib/emoji";
 import { setFaviconBadge } from "../lib/favicon";
-import {
-  groupMentions,
-  loadMutedMentions,
-  mentionMuted,
-  saveMutedMentions,
-  useMentions,
-  type MutedMentions,
-} from "../lib/mentions";
+import { groupMentions, mentionMuted, useMentions } from "../lib/mentions";
 import { useAppSettings, useAppTheme } from "../lib/prefs";
 import { usePresence } from "../lib/presence";
 import { useSearch } from "../lib/search";
 import { useServer, useServerActive } from "../lib/server";
+import { useSyncedPrefs } from "../lib/sync";
 import { loadThreadWidth, saveThreadWidth, useChannelThreads, useThreads } from "../lib/threads";
 import { toast } from "../lib/toast";
 import { canAutoReload, triggerReload } from "../lib/update";
@@ -63,7 +57,6 @@ import { beep, useVoice, type VoiceState } from "../lib/voice";
 import type {
   Channel,
   CustomEmoji,
-  GroupMention,
   Message,
   MessagePage,
   Reaction,
@@ -103,14 +96,6 @@ function mergeMessages(prev: Message[], fresh: Message[], same: boolean): Messag
     ...fresh,
     ...prev.filter((m) => m.id > tail),
   ];
-}
-
-function loadHiddenDms(key: string): number[] {
-  try {
-    return JSON.parse(localStorage.getItem(key) ?? "[]");
-  } catch {
-    return [];
-  }
 }
 
 const collapsedMax = 2000;
@@ -173,13 +158,11 @@ export default function Chat({
   onRingingChange?: (ringing: boolean) => void;
 }) {
   const server = useServer();
-  const hiddenDmsKey = server.storageKey("hiddenDms");
   const collapsedKey = server.storageKey("collapsedImages");
   const previewKey = server.storageKey("previewCollapsed");
   const lastChannelKey = server.storageKey(`lastChannel.${user.id}`);
   const threadWidthKey = server.storageKey("threadWidth");
   const [channels, setChannels] = useState<Channel[]>([]);
-  const [hiddenDms, setHiddenDms] = useState<number[]>(() => loadHiddenDms(hiddenDmsKey));
   const [selected, setSelected] = useState<Channel | null>(null);
   const [users, setUsers] = useState<UserSummary[]>([]);
   const [selfStatus, setSelfStatus] = useState(user.status ?? "");
@@ -253,9 +236,13 @@ export default function Chat({
   const rangRef = useRef<number | null>(null);
   const voiceState = useRef<VoiceState>({ channelId: 0, muted: false, deafened: false });
   const { settings, update } = useAppSettings();
-  const [mutedMentions, setMutedMentions] = useState<MutedMentions>(() =>
-    loadMutedMentions(server),
-  );
+  const synced = useSyncedPrefs();
+  const { mutedMentions, hiddenDms } = synced;
+  const hiddenDmsRef = useRef(hiddenDms);
+  hiddenDmsRef.current = hiddenDms;
+  const [visible, setVisible] = useState(() => document.visibilityState === "visible");
+  const [scrolledUp, setScrolledUp] = useState<string | null>(null);
+  const unreadSync = useRef({ seq: 0, pending: false });
   const [typing, setTyping] = useState<Record<number, Record<string, number>>>({});
   const lastTypingSent = useRef({ channel: 0, at: 0 });
   const initialBuild = useRef<string | null>(null);
@@ -283,6 +270,12 @@ export default function Chat({
     };
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  useEffect(() => {
+    const onVisibility = () => setVisible(document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
   }, []);
 
   useEffect(() => {
@@ -354,32 +347,46 @@ export default function Chat({
     [server, readMentions],
   );
 
+  const isReading = (id: number) =>
+    readingId.current === id && document.visibilityState === "visible";
+
+  const fetchChannels = useCallback(
+    async (onChannels?: (cs: Channel[]) => void) => {
+      const seq = ++unreadSync.current.seq;
+      unreadSync.current.pending = true;
+      try {
+        const cs = await server.api<Channel[]>("/channels");
+        onChannels?.(cs);
+        if (seq !== unreadSync.current.seq) return;
+        const current = document.visibilityState === "visible" ? readingId.current : null;
+        setUnread(
+          Object.fromEntries(
+            cs.filter((c) => c.unread && c.id !== current).map((c) => [c.id, c.unread as number]),
+          ),
+        );
+        if (current !== null && cs.some((c) => c.id === current && c.unread)) markRead(current);
+      } catch {
+      } finally {
+        if (seq === unreadSync.current.seq) unreadSync.current.pending = false;
+      }
+    },
+    [server, markRead],
+  );
+
   const syncChannels = useCallback(
     (selectInitial: boolean) => {
-      server
-        .api<Channel[]>("/channels")
-        .then((cs) => {
-          setChannels(cs);
-          const current = readingId.current;
-          setUnread(
-            Object.fromEntries(
-              cs.filter((c) => c.unread && c.id !== current).map((c) => [c.id, c.unread as number]),
-            ),
-          );
-          if (selectInitial) {
-            const last = loadLastChannel(lastChannelKey);
-            const hidden = loadHiddenDms(hiddenDmsKey);
-            const restored = cs.find(
-              (c) => c.id === last && isChat(c) && !(c.type === "dm" && hidden.includes(c.id)),
-            );
-            setSelected((s) => s ?? restored ?? firstChannel(cs));
-          } else if (current !== null && cs.some((c) => c.id === current && c.unread)) {
-            markRead(current);
-          }
-        })
-        .catch(() => {});
+      void fetchChannels((cs) => {
+        setChannels(cs);
+        if (!selectInitial) return;
+        const last = loadLastChannel(lastChannelKey);
+        const restored = cs.find(
+          (c) =>
+            c.id === last && isChat(c) && !(c.type === "dm" && hiddenDmsRef.current.includes(c.id)),
+        );
+        setSelected((s) => s ?? restored ?? firstChannel(cs));
+      });
     },
-    [server, lastChannelKey, hiddenDmsKey, markRead],
+    [fetchChannels, lastChannelKey],
   );
 
   const syncChannel = useCallback(
@@ -445,6 +452,12 @@ export default function Chat({
         setChannels((cs) => upsert(cs, ev.channel!));
       } else if (ev.type === "mentions") {
         mentions.refresh();
+      } else if (ev.type === "read_state") {
+        void fetchChannels();
+        mentions.refresh();
+      } else if (ev.type === "settings" && ev.prefs) {
+        synced.apply(ev.prefs);
+        mentions.refresh();
       } else if (ev.type === "channel_delete" && ev.channelId) {
         mentions.refresh();
         search.removeChannel(ev.channelId);
@@ -507,6 +520,8 @@ export default function Chat({
           search.updateMessage(msg);
         } else if (ev.type === "message_delete") {
           search.removeMessage(msg.id);
+          void fetchChannels();
+          mentions.refresh();
         }
         if (ev.type === "message") {
           setTyping((t) => {
@@ -519,13 +534,15 @@ export default function Chat({
               .then(setChannels)
               .catch(() => {});
           }
-          if (msg.channelId === readingId.current) {
-            if (!rootId) markRead(msg.channelId);
-          } else if (!rootId && msg.username !== user.username)
+          if (isReading(msg.channelId)) {
+            markRead(msg.channelId);
+          } else if (!rootId && msg.username !== user.username) {
             setUnread((u) => ({
               ...u,
               [msg.channelId]: (u[msg.channelId] ?? 0) + 1,
             }));
+            if (unreadSync.current.pending) void fetchChannels();
+          }
         }
         if (msg.channelId === selectedId.current) {
           if (ev.type === "message") {
@@ -658,6 +675,7 @@ export default function Chat({
     (reconnected) => {
       send(voiceMessage(voiceState.current));
       mentions.refresh();
+      void synced.load();
       if (!reconnected) return;
       syncChannels(channels.length === 0);
       if (isChat(selected)) syncChannel(selected.id);
@@ -726,8 +744,21 @@ export default function Chat({
 
   const share = voice.shares.find((s) => s.id === openShare) ?? null;
   const showingShare = view === "channel" && share !== null;
-  readingId.current =
-    active && view === "channel" && !showingShare && isChat(selected) ? selected.id : null;
+  const listKey = `${selected?.id}-${feed.epoch}`;
+  const reading =
+    active &&
+    visible &&
+    view === "channel" &&
+    !showingShare &&
+    !(thread && threadFullView) &&
+    isChat(selected) &&
+    feed.channelId === selected.id &&
+    loaded.current === selected.id &&
+    !feed.hasNewer &&
+    scrolledUp !== listKey
+      ? selected.id
+      : null;
+  readingId.current = reading;
   const totalUnread = Object.values(unread).reduce((a, b) => a + b, 0);
   const unreadMentions = mentions.unread
     .filter((u) => !mentionMuted(mutedMentions, u.channelId, u.kind))
@@ -767,10 +798,6 @@ export default function Chat({
     document.addEventListener("visibilitychange", onHidden);
     return () => document.removeEventListener("visibilitychange", onHidden);
   }, [server.enableBuildReload, pendingBuild, updateBusy, voice.channel]);
-
-  useEffect(() => {
-    localStorage.setItem(hiddenDmsKey, JSON.stringify(hiddenDms));
-  }, [hiddenDmsKey, hiddenDms]);
 
   useEffect(() => {
     try {
@@ -1044,8 +1071,8 @@ export default function Chat({
   }
 
   useEffect(() => {
-    if (active && view === "channel" && !showingShare && isChat(selected)) markRead(selected.id);
-  }, [active, view, showingShare, selected, markRead]);
+    if (reading !== null) markRead(reading);
+  }, [reading, markRead]);
 
   function showShare(id: string) {
     setOpenShare(id);
@@ -1056,7 +1083,7 @@ export default function Chat({
     if (selected?.id === c.id && threadFullView) setThreadFullView(false);
     setShowChannelThreads(false);
     setSelected(c);
-    if (c.type === "dm") setHiddenDms((ids) => ids.filter((id) => id !== c.id));
+    if (c.type === "dm") synced.setHidden(c.id, false);
     setView("channel");
     setOpenShare(null);
     if (!isDesktop) setSidebarOpen(false);
@@ -1086,7 +1113,7 @@ export default function Chat({
   function openThreadItem(item: ThreadItem, fullView = false) {
     const ch = channels.find((x) => x.id === item.channel.id) ?? item.channel;
     setChannels((cs) => upsert(cs, ch));
-    if (ch.type === "dm") setHiddenDms((ids) => ids.filter((id) => id !== ch.id));
+    if (ch.type === "dm") synced.setHidden(ch.id, false);
     pendingJump.current = {
       channelId: ch.id,
       messageId: item.message.id,
@@ -1103,7 +1130,7 @@ export default function Chat({
   function openSearchResult(result: SearchResult) {
     const ch = channels.find((x) => x.id === result.channel.id) ?? result.channel;
     setChannels((cs) => upsert(cs, ch));
-    if (ch.type === "dm") setHiddenDms((ids) => ids.filter((id) => id !== ch.id));
+    if (ch.type === "dm") synced.setHidden(ch.id, false);
     pendingJump.current = {
       channelId: ch.id,
       messageId: result.message.id,
@@ -1113,18 +1140,6 @@ export default function Chat({
     setView("channel");
     setOpenShare(null);
     if (!isDesktop) setSidebarOpen(false);
-  }
-
-  function toggleMute(c: Channel, kind: GroupMention) {
-    setMutedMentions((prev) => {
-      const ids = prev[kind];
-      const next: MutedMentions = {
-        ...prev,
-        [kind]: ids.includes(c.id) ? ids.filter((id) => id !== c.id) : [...ids, c.id],
-      };
-      saveMutedMentions(server, next);
-      return next;
-    });
   }
 
   function startCall(c: Channel) {
@@ -1449,7 +1464,7 @@ export default function Chat({
             onOpenMentions={openMentions}
             onOpenThreads={openThreads}
             onOpenSearch={openSearch}
-            onToggleMute={toggleMute}
+            onToggleMute={(c, kind) => synced.toggleMute(c.id, kind)}
             users={users}
             online={online}
             username={user.username}
@@ -1465,7 +1480,7 @@ export default function Chat({
             onSelect={open}
             onSelectUser={selectUser}
             onCloseDM={(dm) => {
-              setHiddenDms((ids) => (ids.includes(dm.id) ? ids : [...ids, dm.id]));
+              synced.setHidden(dm.id, true);
               if (selected?.id === dm.id) setSelected(firstChannel(channels));
             }}
             onCreateGroup={createGroup}
@@ -1742,7 +1757,8 @@ export default function Chat({
                   )}
                 >
                   <MessageList
-                    key={`${selected.id}-${feed.epoch}`}
+                    key={listKey}
+                    onStickChange={(atBottom) => setScrolledUp(atBottom ? null : listKey)}
                     messages={messages}
                     hasMore={hasMore}
                     loadingOlder={loadingOlder}

@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"fmt"
+	"log"
 	"math"
 	"net/http"
 	"slices"
@@ -162,18 +163,35 @@ func (s *Server) handleMarkRead(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
 	}
-	if _, err := s.db.Exec(
-		`INSERT INTO read_state (user_id, channel_id, last_read_message_id, updated_at)
-		 VALUES (?, ?, ?, ?)
-		 ON CONFLICT(user_id, channel_id) DO UPDATE SET
-		   last_read_message_id = MAX(last_read_message_id, excluded.last_read_message_id),
-		   updated_at = excluded.updated_at`,
-		user.ID, channelID, lastID, time.Now().Unix(),
-	); err != nil {
+	if err := s.advanceRead(user.ID, channelID, lastID); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
 	}
 	c.Status(http.StatusNoContent)
+}
+
+func (s *Server) advanceRead(userID, channelID, msgID int64) error {
+	if msgID == 0 {
+		return nil
+	}
+	res, err := s.db.Exec(
+		`INSERT INTO read_state (user_id, channel_id, last_read_message_id, updated_at)
+		 VALUES (?, ?, ?, ?)
+		 ON CONFLICT(user_id, channel_id) DO UPDATE SET
+		   last_read_message_id = excluded.last_read_message_id,
+		   updated_at = excluded.updated_at
+		 WHERE excluded.last_read_message_id > read_state.last_read_message_id`,
+		userID, channelID, msgID, time.Now().Unix(),
+	)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil || n == 0 {
+		return err
+	}
+	s.hub.sendTo(event{Type: "read_state", ChannelID: channelID, LastReadMessageID: msgID}, userID)
+	return nil
 }
 
 type createChannelRequest struct {
@@ -755,6 +773,9 @@ func (s *Server) handleSendMessage(c *gin.Context) {
 		return
 	}
 	s.notifyChannel(channelID, event{Type: "message", Message: &msg})
+	if err := s.advanceRead(user.ID, channelID, id); err != nil {
+		log.Printf("advance read state of user %d in channel %d: %v", user.ID, channelID, err)
+	}
 	s.previews.claim(id)
 	go s.refreshPreview(id)
 	c.JSON(http.StatusOK, msg)

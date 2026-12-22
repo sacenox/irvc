@@ -135,6 +135,20 @@ CREATE TABLE IF NOT EXISTS read_state (
 	updated_at           INTEGER NOT NULL,
 	PRIMARY KEY (user_id, channel_id)
 );
+CREATE TABLE IF NOT EXISTS user_settings (
+	user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+	data       TEXT NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS channel_prefs (
+	user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	channel_id    INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+	mute_everyone INTEGER NOT NULL DEFAULT 0,
+	mute_here     INTEGER NOT NULL DEFAULT 0,
+	hidden        INTEGER NOT NULL DEFAULT 0,
+	updated_at    INTEGER NOT NULL,
+	PRIMARY KEY (user_id, channel_id)
+);
 CREATE TABLE IF NOT EXISTS members (
 	channel_id INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
 	user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

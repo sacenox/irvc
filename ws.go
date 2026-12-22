@@ -29,6 +29,9 @@ type event struct {
 	Emoji     *CustomEmoji               `json:"emoji,omitempty"`
 	EmojiName string                     `json:"emojiName,omitempty"`
 	Build     string                     `json:"build,omitempty"`
+
+	LastReadMessageID int64      `json:"lastReadMessageId,omitempty"`
+	Prefs             *userPrefs `json:"prefs,omitempty"`
 }
 
 type VoiceOccupant struct {
