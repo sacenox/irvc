@@ -409,7 +409,7 @@ export function useVoice(settings: Settings, onVoice?: (state: VoiceState) => vo
 
   useEffect(() => {
     const room = roomRef.current;
-    if (!room || status !== "live") return;
+    if (!room || status !== "live" || muted) return;
     const sig = micSignature(settings);
     if (sig === appliedRef.current) return;
     appliedRef.current = sig;
@@ -424,7 +424,7 @@ export function useVoice(settings: Settings, onVoice?: (state: VoiceState) => vo
       if (p?.audioTrack) await p.audioTrack.setProcessor(gate.processor);
       if (mutedRef.current) await p?.mute();
     })().catch((err) => setError((err as Error).message));
-  }, [settings, status, gate]);
+  }, [settings, status, gate, muted]);
 
   useEffect(() => {
     onVoiceRef.current?.({

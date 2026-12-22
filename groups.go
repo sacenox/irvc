@@ -135,6 +135,11 @@ func (s *Server) handleLeaveGroup(c *gin.Context) {
 	if !ok {
 		return
 	}
+	media, err := linkedMedia(s.db, `channel_id = ?`, channelID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+		return
+	}
 	for _, query := range []string{
 		`DELETE FROM members WHERE channel_id = ?1 AND user_id = ?2`,
 		`DELETE FROM read_state WHERE channel_id = ?1 AND user_id = ?2`,
@@ -147,6 +152,7 @@ func (s *Server) handleLeaveGroup(c *gin.Context) {
 			return
 		}
 	}
+	s.removeOrphanedMedia(media)
 	s.hub.sendTo(event{Type: "channel_delete", ChannelID: channelID}, user.ID)
 	s.notifyGroup(channelID)
 	c.Status(http.StatusNoContent)

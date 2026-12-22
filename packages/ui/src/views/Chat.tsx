@@ -41,6 +41,7 @@ import {
   TextInput,
 } from "../ui";
 import { firstChannel, isChat } from "../lib/channels";
+import { createDrafts } from "../lib/drafts";
 import { EmojiContext } from "../lib/emoji";
 import { setFaviconBadge } from "../lib/favicon";
 import {
@@ -259,6 +260,7 @@ export default function Chat({
   const lastTypingSent = useRef({ channel: 0, at: 0 });
   const initialBuild = useRef<string | null>(null);
   const [pendingBuild, setPendingBuild] = useState<string | null>(null);
+  const [drafts] = useState(createDrafts);
   const [mainBusy, setMainBusy] = useState(false);
   const [threadBusy, setThreadBusy] = useState(false);
   const [customEmojisEnabled, setCustomEmojisEnabled] = useState(true);
@@ -391,6 +393,11 @@ export default function Chat({
           setFeed((prev) => {
             if (same && prev.channelId === id && prev.hasNewer) return prev;
             const prevMessages = prev.channelId === id ? prev.messages : [];
+            const first = page.messages[0]?.id;
+            if (same && page.hasMore && !prevMessages.some((m) => m.id === first)) {
+              const beforeGap = prevMessages.filter((m) => m.id < first);
+              if (beforeGap.length > 0) return { ...prev, messages: beforeGap, hasNewer: true };
+            }
             const keptOlder =
               same &&
               page.messages.length > 0 &&
@@ -669,6 +676,7 @@ export default function Chat({
           .catch(() => {});
       }
     },
+    onLogout,
   );
 
   const voice = useVoice(settings, (state) => {
@@ -742,7 +750,8 @@ export default function Chat({
     return () => setFaviconBadge(false);
   }, [server.enableDocumentTitle]);
 
-  const updateBusy = voice.channel !== null || editing !== null || mainBusy || threadBusy;
+  const updateBusy =
+    voice.channel !== null || editing !== null || mainBusy || threadBusy || drafts.any();
 
   useEffect(() => {
     if (!server.enableBuildReload || !pendingBuild || !canAutoReload(pendingBuild)) return;
@@ -1777,6 +1786,8 @@ export default function Chat({
                       typingLabel(Object.keys(typing[selected.id] ?? {}).sort())}
                   </div>
                   <Composer
+                    key={shown.id}
+                    drafts={drafts}
                     channel={shown}
                     users={users}
                     replyTo={replyTo}
@@ -1812,6 +1823,7 @@ export default function Chat({
               )}
               {thread && (
                 <ThreadPane
+                  drafts={drafts}
                   channel={shown}
                   root={thread.root}
                   replies={thread.replies}
