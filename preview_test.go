@@ -330,3 +330,93 @@ func TestResolvePreviewVideoCases(t *testing.T) {
 		})
 	}
 }
+
+func TestDecodePreviewLegacyVideo(t *testing.T) {
+	cases := []struct {
+		name    string
+		raw     string
+		wantURL string
+		wantW   int
+	}{
+		{
+			name:    "legacy youtube watch card",
+			raw:     `{"url":"https://www.youtube.com/watch?v=jNQXAC9IVRw&t=1m30s","kind":"card","title":"Me at the zoo","site":"YouTube"}`,
+			wantURL: "https://www.youtube-nocookie.com/embed/jNQXAC9IVRw?start=90",
+		},
+		{
+			name:    "legacy youtu.be card",
+			raw:     `{"url":"https://youtu.be/jNQXAC9IVRw","kind":"card","title":"Me at the zoo"}`,
+			wantURL: "https://www.youtube-nocookie.com/embed/jNQXAC9IVRw",
+		},
+		{
+			name:    "legacy www.youtu.be card",
+			raw:     `{"url":"https://www.youtu.be/jNQXAC9IVRw","kind":"card","title":"Me at the zoo"}`,
+			wantURL: "https://www.youtube-nocookie.com/embed/jNQXAC9IVRw",
+		},
+		{
+			name:    "legacy youtube music card",
+			raw:     `{"url":"https://music.youtube.com/watch?v=jNQXAC9IVRw","kind":"card","title":"Song","site":"YouTube Music"}`,
+			wantURL: "https://www.youtube-nocookie.com/embed/jNQXAC9IVRw",
+		},
+		{
+			name:    "legacy youtube shorts card",
+			raw:     `{"url":"https://www.youtube.com/shorts/aqz-KE-bpKQ","kind":"card","title":"Short"}`,
+			wantURL: "https://www.youtube-nocookie.com/embed/aqz-KE-bpKQ",
+		},
+		{
+			name:    "legacy vimeo channel card",
+			raw:     `{"url":"https://vimeo.com/channels/staffpicks/76979871","kind":"card","title":"Vimeo"}`,
+			wantURL: "https://player.vimeo.com/video/76979871?dnt=1",
+		},
+		{
+			name:    "legacy vimeo manage card",
+			raw:     `{"url":"https://vimeo.com/manage/videos/76979871","kind":"card","title":"Vimeo"}`,
+			wantURL: "https://player.vimeo.com/video/76979871?dnt=1",
+		},
+		{
+			name:    "legacy dai.ly card",
+			raw:     `{"url":"https://dai.ly/x8m3c7q","kind":"card","title":"Daily"}`,
+			wantURL: "https://geo.dailymotion.com/player.html?video=x8m3c7q",
+		},
+		{
+			name:    "legacy loom share card",
+			raw:     `{"url":"https://www.loom.com/share/0123456789abcdef0123456789abcdef","kind":"card","title":"Demo"}`,
+			wantURL: "https://www.loom.com/embed/0123456789abcdef0123456789abcdef",
+		},
+		{
+			name: "non-video card stays plain",
+			raw:  `{"url":"https://example.com/post","kind":"card","title":"Post"}`,
+		},
+		{
+			name: "removed youtube preview stays hidden",
+			raw:  `{"url":"https://www.youtube.com/watch?v=jNQXAC9IVRw","kind":"none"}`,
+		},
+		{
+			name:    "stored video metadata preserved",
+			raw:     `{"url":"https://www.youtube.com/watch?v=jNQXAC9IVRw","kind":"card","title":"Zoo","video":{"url":"https://www.youtube-nocookie.com/embed/jNQXAC9IVRw","kind":"embed","width":960,"height":720}}`,
+			wantURL: "https://www.youtube-nocookie.com/embed/jNQXAC9IVRw",
+			wantW:   960,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := decodePreview(tc.raw)
+			if p == nil {
+				t.Fatal("expected decoded preview")
+			}
+			if tc.wantURL == "" {
+				if p.Video != nil {
+					t.Fatalf("got video %+v, want nil", p.Video)
+				}
+				return
+			}
+			if p.Video == nil || p.Video.Kind != videoKindEmbed || p.Video.URL != tc.wantURL {
+				t.Fatalf("got video %+v, want embed %q", p.Video, tc.wantURL)
+			}
+			if tc.wantW > 0 && p.Video.Width != tc.wantW {
+				t.Fatalf("got width %d, want %d", p.Video.Width, tc.wantW)
+			}
+		})
+	}
+}

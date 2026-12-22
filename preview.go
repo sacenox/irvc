@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode"
@@ -30,6 +31,7 @@ const (
 	maxPreviewImage = 2 << 20
 	previewTimeout  = 10 * time.Second
 	maxRedirects    = 3
+	maxBackfillSeen = 8192
 )
 
 const (
@@ -110,6 +112,8 @@ type previewer struct {
 	mediaDir     string
 	allowPrivate bool
 	sem          chan struct{}
+	mu           sync.Mutex
+	seen         map[int64]struct{}
 }
 
 func newPreviewer(mediaDir string, allowPrivate bool) *previewer {
@@ -127,6 +131,7 @@ func newPreviewer(mediaDir string, allowPrivate bool) *previewer {
 		mediaDir:     mediaDir,
 		allowPrivate: allowPrivate,
 		sem:          make(chan struct{}, 4),
+		seen:         make(map[int64]struct{}),
 		client: &http.Client{
 			Timeout: previewTimeout,
 			Transport: &http.Transport{
@@ -193,6 +198,14 @@ func (p *previewer) fetch(ctx context.Context, link string) *Preview {
 		baseURL = resp.Request.URL
 	}
 	video := resolvePreviewVideo(baseURL, og.videos, p.allowPrivate)
+	if video == nil && (og.title != "" || og.description != "" || og.image != "") {
+		if baseURL != nil {
+			video = inferPreviewVideo(baseURL.String())
+		}
+		if video == nil {
+			video = inferPreviewVideo(link)
+		}
+	}
 	if og.title == "" && og.description == "" && og.image == "" && video == nil {
 		out.Kind = kindNone
 		return out
@@ -392,7 +405,37 @@ func decodePreview(raw string) *Preview {
 	if json.Unmarshal([]byte(raw), &p) != nil {
 		return nil
 	}
+	if p.Kind == kindCard && p.Video == nil {
+		p.Video = inferPreviewVideo(p.URL)
+	}
 	return &p
+}
+
+func (p *previewer) claim(msgID int64) bool {
+	if p == nil || msgID <= 0 {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if _, ok := p.seen[msgID]; ok || len(p.seen) >= maxBackfillSeen {
+		return false
+	}
+	p.seen[msgID] = struct{}{}
+	return true
+}
+
+func (s *Server) backfillPreviews(msgs []Message) {
+	if s.previews == nil {
+		return
+	}
+	for _, m := range msgs {
+		if m.Preview != nil || firstLink(m.Body) == "" {
+			continue
+		}
+		if s.previews.claim(m.ID) {
+			go s.refreshPreview(m.ID)
+		}
+	}
 }
 
 func (s *Server) refreshPreview(msgID int64) {

@@ -111,7 +111,7 @@ func canonicalEmbedURL(u *url.URL) string {
 		}
 		return buildYouTubeEmbed(id, u.Query())
 
-	case "youtu.be":
+	case "youtu.be", "www.youtu.be":
 		if len(segs) != 1 {
 			return ""
 		}
@@ -124,14 +124,26 @@ func canonicalEmbedURL(u *url.URL) string {
 		return buildVimeoEmbed(segs[1], u.Query().Get("h"))
 
 	case "vimeo.com", "www.vimeo.com":
-		if len(segs) < 1 || len(segs) > 2 || !vimeoIDPattern.MatchString(segs[0]) {
+		var id, hash string
+		switch {
+		case (len(segs) == 1 || len(segs) == 2) && vimeoIDPattern.MatchString(segs[0]):
+			id = segs[0]
+			if len(segs) == 2 {
+				hash = segs[1]
+			}
+		case len(segs) == 3 && segs[0] == "channels" && vimeoIDPattern.MatchString(segs[2]):
+			id = segs[2]
+		case len(segs) == 3 && segs[0] == "manage" && segs[1] == "videos" && vimeoIDPattern.MatchString(segs[2]):
+			id = segs[2]
+		case len(segs) == 4 && segs[0] == "groups" && segs[2] == "videos" && vimeoIDPattern.MatchString(segs[3]):
+			id = segs[3]
+		default:
 			return ""
 		}
-		hash := u.Query().Get("h")
-		if hash == "" && len(segs) == 2 {
-			hash = segs[1]
+		if qh := u.Query().Get("h"); qh != "" {
+			hash = qh
 		}
-		return buildVimeoEmbed(segs[0], hash)
+		return buildVimeoEmbed(id, hash)
 
 	case "geo.dailymotion.com":
 		if len(segs) != 1 || segs[0] != "player.html" {
@@ -145,9 +157,11 @@ func canonicalEmbedURL(u *url.URL) string {
 		q.Set("video", id)
 		return (&url.URL{Scheme: "https", Host: "geo.dailymotion.com", Path: "/player.html", RawQuery: q.Encode()}).String()
 
-	case "dailymotion.com", "www.dailymotion.com":
+	case "dailymotion.com", "www.dailymotion.com", "dai.ly":
 		var id string
-		if len(segs) == 3 && segs[0] == "embed" && segs[1] == "video" {
+		if host == "dai.ly" && len(segs) == 1 {
+			id = segs[0]
+		} else if len(segs) == 3 && segs[0] == "embed" && segs[1] == "video" {
 			id = segs[2]
 		} else if len(segs) == 2 && segs[0] == "video" {
 			id = segs[1]
@@ -329,4 +343,22 @@ func resolvePreviewVideo(baseURL *url.URL, videos []ogVideo, allowPrivate bool) 
 	}
 
 	return fallback
+}
+
+func inferPreviewVideo(rawURL string) *PreviewVideo {
+	if rawURL == "" {
+		return nil
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return nil
+	}
+	embed := canonicalEmbedURL(u)
+	if embed == "" {
+		return nil
+	}
+	return &PreviewVideo{
+		URL:  embed,
+		Kind: videoKindEmbed,
+	}
 }
