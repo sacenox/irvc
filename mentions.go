@@ -103,6 +103,10 @@ func (s *Server) recordMentions(m Message) error {
 const mentionUnread = `m.id > COALESCE((SELECT r.last_read_message_id FROM read_state r
 	WHERE r.user_id = n.user_id AND r.channel_id = m.channel_id), 0)`
 
+const mentionUnmuted = `NOT EXISTS (SELECT 1 FROM channel_prefs p
+	WHERE p.user_id = n.user_id AND p.channel_id = m.channel_id
+	AND ((n.kind = 'everyone' AND p.mute_everyone) OR (n.kind = 'here' AND p.mute_here)))`
+
 func (s *Server) handleMentions(c *gin.Context) {
 	user := c.MustGet("user").(User)
 	before, _ := strconv.ParseInt(c.Query("before"), 10, 64)
@@ -172,7 +176,7 @@ func (s *Server) unreadMentions(userID int64) ([]mentionCount, error) {
 	rows, err := s.db.Query(
 		`SELECT m.channel_id, n.kind, COUNT(*)
 		 FROM mentions n JOIN messages m ON m.id = n.message_id
-		 WHERE n.user_id = ? AND `+mentionUnread+`
+		 WHERE n.user_id = ? AND `+mentionUnread+` AND `+mentionUnmuted+`
 		 GROUP BY m.channel_id, n.kind`,
 		userID,
 	)

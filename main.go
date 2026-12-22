@@ -29,6 +29,7 @@ type Server struct {
 	loginLimiter    *rateLimiter
 	claimLimiter    *rateLimiter
 	recoveryLimiter *rateLimiter
+	prefsMu         sync.Mutex
 }
 
 func usage(fs *flag.FlagSet) func() {
@@ -223,6 +224,10 @@ func (s *Server) registerAPIRoutes(api *gin.RouterGroup) {
 	authed.POST("/me/recovery/code", s.handleRotateRecoveryCode)
 	authed.PUT("/me/recovery/email", s.handleSetRecoveryEmail)
 	authed.GET("/users", s.handleUsers)
+	authed.GET("/settings", s.handleGetSettings)
+	authed.PATCH("/settings", s.handleUpdateSettings)
+	authed.POST("/settings/import", s.handleImportSettings)
+	authed.PATCH("/channels/:id/prefs", s.handleUpdateChannelPrefs)
 	authed.POST("/logout", s.handleLogout)
 	authed.GET("/channels", s.handleChannels)
 	authed.POST("/channels", s.requireTrusted, s.handleCreateChannel)
