@@ -205,6 +205,14 @@ func (p *previewer) get(ctx context.Context, rawURL, accept string) (*http.Respo
 	return resp, err
 }
 
+func logFetchFailure(source string, status int, err error) {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		err = urlErr.Err
+	}
+	log.Printf("preview: %s failed (status=%d): %v", source, status, err)
+}
+
 func (p *previewer) fetchOEmbed(ctx context.Context, endpoint, targetURL string) (*oembedPayload, int, error) {
 	u, err := url.Parse(endpoint)
 	if err != nil {
@@ -247,7 +255,7 @@ func (p *previewer) fetchVideoOEmbed(ctx context.Context, link string, parsed *u
 			return &Preview{URL: link, Kind: kindNone}, true
 		}
 		if err != nil {
-			log.Printf("preview: youtube oembed %s failed (status=%d): %v", ytID, status, err)
+			logFetchFailure("youtube oembed", status, err)
 			return nil, false
 		}
 		thumb := p.cacheHTTPImage(ctx, oe.ThumbnailURL)
@@ -285,7 +293,7 @@ func (p *previewer) fetchVideoOEmbed(ctx context.Context, link string, parsed *u
 			return &Preview{URL: link, Kind: kindNone}, true
 		}
 		if err != nil {
-			log.Printf("preview: vimeo oembed %s failed (status=%d): %v", vimeoID, status, err)
+			logFetchFailure("vimeo oembed", status, err)
 			return nil, false
 		}
 		desc := cleanText(oe.Description)
@@ -337,6 +345,9 @@ func (p *previewer) fetch(ctx context.Context, link string) *Preview {
 			}
 		}
 	}
+	if out != nil && out.Kind == kindNone && inferPreviewVideo(link) != nil {
+		return nil
+	}
 	return out
 }
 
@@ -344,7 +355,7 @@ func (p *previewer) fetchHTML(ctx context.Context, link string) *Preview {
 	resp, status, err := p.getStatus(ctx, link, "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1")
 	if err != nil {
 		if inferPreviewVideo(link) != nil {
-			log.Printf("preview: fetch %s failed (status=%d): %v", link, status, err)
+			logFetchFailure("video page", status, err)
 		}
 		return nil
 	}
@@ -597,26 +608,12 @@ func (p *previewer) claim(msgID int64) bool {
 	return true
 }
 
-func needsPreviewBackfill(m Message) bool {
-	link := firstLink(m.Body)
-	if link == "" {
-		return false
-	}
-	if m.Preview == nil {
-		return true
-	}
-	if m.Preview.Kind == kindNone && !m.Preview.Removed {
-		return m.Preview.URL != link || inferPreviewVideo(link) != nil
-	}
-	return false
-}
-
 func (s *Server) backfillPreviews(msgs []Message) {
 	if s.previews == nil {
 		return
 	}
 	for _, m := range msgs {
-		if !needsPreviewBackfill(m) {
+		if m.Preview != nil || firstLink(m.Body) == "" {
 			continue
 		}
 		if s.previews.claim(m.ID) {
@@ -640,8 +637,7 @@ func (s *Server) refreshPreview(msgID int64) {
 
 	var next *Preview
 	if link != "" {
-		retryNone := old != nil && old.Kind == kindNone && !old.Removed && (old.URL != link || inferPreviewVideo(link) != nil)
-		if old != nil && old.URL == link && !retryNone {
+		if old != nil && old.URL == link {
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), previewTimeout)

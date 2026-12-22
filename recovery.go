@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -230,6 +231,7 @@ func (s *Server) handleRecoverWithCode(c *gin.Context) {
 		return
 	}
 
+	newHash := hashPassword(req.Password)
 	tx, err := s.db.Begin()
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
@@ -256,8 +258,8 @@ func (s *Server) handleRecoverWithCode(c *gin.Context) {
 
 	now := time.Now().Unix()
 	if _, err := tx.Exec(
-		`UPDATE users SET pass_hash = ?, recovery_code_hash = '', recovery_code_created_at = 0, last_login_at = ?, inactive = 0 WHERE id = ?`,
-		hashPassword(req.Password), now, u.ID,
+		`UPDATE users SET pass_hash = ?, recovery_code_hash = '', recovery_code_created_at = 0, recovery_email = '', last_login_at = ?, inactive = 0 WHERE id = ?`,
+		newHash, now, u.ID,
 	); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
@@ -275,6 +277,7 @@ func (s *Server) handleRecoverWithCode(c *gin.Context) {
 		return
 	}
 
+	s.hub.disconnect(func(cl *client) bool { return cl.userID == u.ID })
 	u.Inactive = false
 	u.Trusted = s.cfg.trusted(u.Username)
 	s.finishAuth(c, u, inactive != 0)
@@ -317,40 +320,38 @@ func (s *Server) handleRecoverEmailRequest(c *gin.Context) {
 		return
 	}
 
+	go s.sendRecoveryEmail(m, userID, username, email)
+	c.JSON(http.StatusOK, gin.H{"sent": true})
+}
+
+func (s *Server) sendRecoveryEmail(m *mailer, userID int64, username, email string) {
 	now := time.Now().Unix()
-	_, _ = s.db.Exec(`DELETE FROM recovery_tokens WHERE expires_at <= ?`, now)
-
-	var latestCreated sql.NullInt64
-	if err := s.db.QueryRow(
-		`SELECT MAX(created_at) FROM recovery_tokens WHERE user_id = ? AND used_at IS NULL`,
-		userID,
-	).Scan(&latestCreated); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+	if _, err := s.db.Exec(`DELETE FROM recovery_tokens WHERE expires_at <= ?`, now); err != nil {
+		log.Printf("clear expired recovery tokens: %v", err)
 		return
 	}
-	if latestCreated.Valid && now-latestCreated.Int64 < int64(emailRecoveryCooldown/time.Second) {
-		c.JSON(http.StatusOK, gin.H{"sent": true})
-		return
-	}
-
 	code := generateRecoveryCode(2, 5)
 	tokenHash := hashRecoveryToken(code)
-	expiresAt := now + int64(emailRecoveryTTL/time.Second)
-	if _, err := s.db.Exec(
-		`INSERT INTO recovery_tokens (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)`,
-		tokenHash, userID, expiresAt, now,
-	); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+	res, err := s.db.Exec(
+		`INSERT INTO recovery_tokens (token_hash, user_id, expires_at, created_at)
+		 SELECT ?1, ?2, ?3, ?4 WHERE NOT EXISTS (
+			SELECT 1 FROM recovery_tokens WHERE user_id = ?2 AND used_at IS NULL AND created_at > ?5
+		 )`,
+		tokenHash, userID, now+int64(emailRecoveryTTL/time.Second), now, now-int64(emailRecoveryCooldown/time.Second),
+	)
+	if err != nil {
+		log.Printf("save recovery token: %v", err)
 		return
 	}
-
-	if err := m.sendRecoveryCode(c.Request.Context(), email, username, code, emailRecoveryTTL); err != nil {
-		_, _ = s.db.Exec(`DELETE FROM recovery_tokens WHERE token_hash = ?`, tokenHash)
+	if n, _ := res.RowsAffected(); n == 0 {
+		return
+	}
+	if err := m.sendRecoveryCode(context.Background(), email, username, code, emailRecoveryTTL); err != nil {
 		log.Printf("send recovery email: %v", err)
-		c.JSON(http.StatusBadGateway, gin.H{"error": "failed to send recovery email"})
-		return
+		if _, err := s.db.Exec(`DELETE FROM recovery_tokens WHERE token_hash = ?`, tokenHash); err != nil {
+			log.Printf("delete unsent recovery token: %v", err)
+		}
 	}
-	c.JSON(http.StatusOK, gin.H{"sent": true})
 }
 
 type recoverEmailConfirmRequest struct {
@@ -380,6 +381,7 @@ func (s *Server) handleRecoverEmailConfirm(c *gin.Context) {
 
 	now := time.Now().Unix()
 	tokenHash := hashRecoveryToken(code)
+	newHash := hashPassword(req.Password)
 	tx, err := s.db.Begin()
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
@@ -409,8 +411,8 @@ func (s *Server) handleRecoverEmailConfirm(c *gin.Context) {
 		return
 	}
 	if _, err := tx.Exec(
-		`UPDATE users SET pass_hash = ?, last_login_at = ?, inactive = 0 WHERE id = ?`,
-		hashPassword(req.Password), now, u.ID,
+		`UPDATE users SET pass_hash = ?, recovery_code_hash = '', recovery_code_created_at = 0, last_login_at = ?, inactive = 0 WHERE id = ?`,
+		newHash, now, u.ID,
 	); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
@@ -424,6 +426,7 @@ func (s *Server) handleRecoverEmailConfirm(c *gin.Context) {
 		return
 	}
 
+	s.hub.disconnect(func(cl *client) bool { return cl.userID == u.ID })
 	u.Inactive = false
 	u.Trusted = s.cfg.trusted(u.Username)
 	s.finishAuth(c, u, inactive != 0)

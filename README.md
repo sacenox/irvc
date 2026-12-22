@@ -141,6 +141,9 @@ LiveKit and [Caddy](https://caddyserver.com) on one Linux host, with systemd.
        	reverse_proxy 127.0.0.1:7880
        }
 
+   Keep the proxy on the same host. irvc only trusts `X-Forwarded-For` from
+   loopback, so behind a remote proxy every user shares one login rate limit.
+
 4. Give LiveKit a port range and let it advertise the host's public address.
 
        port: 7880
