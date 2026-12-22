@@ -239,6 +239,7 @@ export default function Chat({
   const synced = useSyncedPrefs(user.id);
   const { mutedMentions, hiddenDms, load: loadSynced } = synced;
   const [visible, setVisible] = useState(() => document.visibilityState === "visible");
+  const [resyncing, setResyncing] = useState(false);
   const [scrolledUp, setScrolledUp] = useState<string | null>(null);
   const unreadSync = useRef({ seq: 0, pending: false });
   const [typing, setTyping] = useState<Record<number, Record<string, number>>>({});
@@ -396,6 +397,7 @@ export default function Chat({
           if (selectedId.current !== id) return;
           const same = loaded.current === id;
           loaded.current = id;
+          setResyncing(false);
           setFeed((prev) => {
             if (same && prev.channelId === id && prev.hasNewer) return prev;
             const prevMessages = prev.channelId === id ? prev.messages : [];
@@ -460,6 +462,7 @@ export default function Chat({
       } else if (ev.type === "channel_delete" && ev.channelId) {
         mentions.refresh();
         search.removeChannel(ev.channelId);
+        drafts.discard((key) => key.startsWith(`${ev.channelId}:`));
         if (threads.channelId === String(ev.channelId)) threads.setChannelId("all");
         if (isActiveRef.current && viewRef.current === "threads") threads.refresh();
         setChannels((cs) => cs.filter((c) => c.id !== ev.channelId));
@@ -519,6 +522,7 @@ export default function Chat({
           search.updateMessage(msg);
         } else if (ev.type === "message_delete") {
           search.removeMessage(msg.id);
+          drafts.discard((key) => key === `${msg.channelId}:${msg.id}`);
           void fetchChannels();
           mentions.refresh();
         }
@@ -534,7 +538,7 @@ export default function Chat({
               .catch(() => {});
           }
           if (isReading(msg.channelId)) {
-            markRead(msg.channelId);
+            if (!rootId || threadRef.current?.root.id === rootId) markRead(msg.channelId);
           } else if (!rootId && msg.username !== user.username) {
             setUnread((u) => ({
               ...u,
@@ -676,7 +680,11 @@ export default function Chat({
       mentions.refresh();
       if (!reconnected) return;
       syncChannels(channels.length === 0);
-      if (isChat(selected)) syncChannel(selected.id);
+      if (isChat(selected)) {
+        readingId.current = null;
+        setResyncing(true);
+        syncChannel(selected.id);
+      }
       if (isActiveRef.current && viewRef.current === "threads") threads.refresh();
       if (isActiveRef.current && showChannelThreadsRef.current) channelThreads.refresh();
       const openRoot = threadRef.current?.root;
@@ -753,6 +761,7 @@ export default function Chat({
     feed.channelId === selected.id &&
     loaded.current === selected.id &&
     !feed.hasNewer &&
+    !resyncing &&
     scrolledUp !== listKey
       ? selected.id
       : null;
@@ -948,6 +957,7 @@ export default function Chat({
         .then((page) => {
           if (selectedId.current !== id) return;
           loaded.current = id;
+          setResyncing(false);
           setFeed((prev) => ({
             channelId: id,
             messages: page.messages,
@@ -1052,7 +1062,7 @@ export default function Chat({
   }
 
   function jumpToLatest() {
-    if (!isChat(selected)) return;
+    if (!isChat(selected) || selectedId.current !== selected.id) return;
     const id = selected.id;
     loaded.current = null;
     paging.current = false;

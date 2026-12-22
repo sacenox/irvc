@@ -3,6 +3,7 @@ import { useCallback, useSyncExternalStore } from "react";
 export interface Drafts {
   get: (key: string) => string;
   update: (key: string, next: (body: string) => string) => void;
+  discard: (matches: (key: string) => boolean) => void;
   any: () => boolean;
   subscribe: (listener: () => void) => () => void;
 }
@@ -16,6 +17,10 @@ export function createDrafts(): Drafts {
       const body = next(bodies.get(key) ?? "");
       if (body) bodies.set(key, body);
       else bodies.delete(key);
+      listeners.forEach((listener) => listener());
+    },
+    discard: (matches) => {
+      [...bodies.keys()].filter(matches).forEach((key) => bodies.delete(key));
       listeners.forEach((listener) => listener());
     },
     any: () => [...bodies.values()].some((body) => body.trim() !== ""),

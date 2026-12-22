@@ -152,11 +152,7 @@ const storedIds = (value: unknown): number[] =>
   Array.isArray(value) ? value.filter((n): n is number => typeof n === "number") : [];
 
 function storedChannelPrefs(server: ServerClient): ChannelPrefs[] {
-  const legacy =
-    server.serverId === "web"
-      ? (readStored("irvc.settings") as { mutedMentions?: unknown } | null)?.mutedMentions
-      : undefined;
-  const muted = (readStored(server.storageKey("mutedMentions")) ?? legacy ?? {}) as Partial<
+  const muted = (readStored(server.storageKey("mutedMentions")) ?? {}) as Partial<
     Record<GroupMention, unknown>
   >;
   const everyone = storedIds(muted.everyone);
@@ -183,6 +179,7 @@ export function useSyncedPrefs(userId: number) {
   const [channels, setChannels] = useState<ChannelPrefs[]>([]);
   const channelsRef = useRef(channels);
   channelsRef.current = channels;
+  const patchSeq = useRef(0);
 
   const apply = useCallback(
     (prefs: UserPrefs) => {
@@ -193,9 +190,9 @@ export function useSyncedPrefs(userId: number) {
   );
 
   const load = useCallback(async (): Promise<ChannelPrefs[]> => {
+    if (server.syncAppPrefs) claimCache();
     try {
       let prefs = await server.api<UserPrefs>("/settings");
-      if (server.syncAppPrefs) claimCache();
       const settings = server.syncAppPrefs && !prefs.settings ? customised() : {};
       const imported = prefs.channels.length === 0 ? storedChannelPrefs(server) : [];
       if (Object.values(settings).some((v) => v !== undefined) || imported.length > 0) {
@@ -216,21 +213,27 @@ export function useSyncedPrefs(userId: number) {
 
   const patchChannel = useCallback(
     (channelId: number, patch: Partial<Omit<ChannelPrefs, "channelId">>) => {
-      setChannels((all) => {
-        const current = all.find((c) => c.channelId === channelId) ?? {
-          channelId,
-          muteEveryone: false,
-          muteHere: false,
-          hidden: false,
-        };
-        return [...all.filter((c) => c.channelId !== channelId), { ...current, ...patch }];
-      });
+      const all = channelsRef.current;
+      const current = all.find((c) => c.channelId === channelId) ?? {
+        channelId,
+        muteEveryone: false,
+        muteHere: false,
+        hidden: false,
+      };
+      channelsRef.current = [
+        ...all.filter((c) => c.channelId !== channelId),
+        { ...current, ...patch },
+      ];
+      setChannels(channelsRef.current);
+      const seq = ++patchSeq.current;
       server
         .api<UserPrefs>(`/channels/${channelId}/prefs`, {
           method: "PATCH",
           body: JSON.stringify(patch),
         })
-        .then((prefs) => setChannels(prefs.channels))
+        .then((prefs) => {
+          if (seq === patchSeq.current) setChannels(prefs.channels);
+        })
         .catch((e: Error) => {
           toast(`preference not saved: ${e.message}`);
           void load();

@@ -329,13 +329,17 @@ export default function MessageList({
       if (applyJump(el, s, jumpTarget)) return;
     }
 
+    if (s.stick && hasNewer) {
+      setStick(el, s, false);
+      s.anchor = findAnchor(el);
+    }
     if (s.stick) {
       pinToBottom(el, s);
     } else {
       restoreAnchor(el, s, true);
     }
     if (unhidden) checkPaging(el, s, paging.current);
-  }, [messages, loadingOlder, loadingNewer, jumpTarget, collapsed, hidePreviews]);
+  }, [messages, hasNewer, loadingOlder, loadingNewer, jumpTarget, collapsed, hidePreviews]);
 
   useEffect(() => {
     const el = list.current;
