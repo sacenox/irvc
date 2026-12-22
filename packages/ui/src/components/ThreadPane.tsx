@@ -18,6 +18,7 @@ import {
 } from "../lib/threads";
 import { Time } from "../lib/time";
 import type { Channel, GroupMention, Message, Reaction, UserSummary } from "../lib/types";
+import type { Drafts } from "../lib/drafts";
 import Composer from "./Composer";
 import Markdown from "./Markdown";
 import MessageList, { type JumpTarget } from "./MessageList";
@@ -149,6 +150,7 @@ export function ThreadResizeHandle({
 }
 
 export default function ThreadPane({
+  drafts,
   channel,
   root,
   replies,
@@ -186,6 +188,7 @@ export default function ThreadPane({
   onClose,
   active = true,
 }: {
+  drafts: Drafts;
   channel: Channel;
   root: Message;
   replies: Message[];
@@ -327,6 +330,8 @@ export default function ThreadPane({
       )}
 
       <Composer
+        key={root.id}
+        drafts={drafts}
         channel={channel}
         users={users}
         replyTo={replyTo}
