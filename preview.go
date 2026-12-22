@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"mime"
 	"net"
 	"net/http"
@@ -29,9 +30,16 @@ import (
 const (
 	maxPreviewBytes = 4 << 20
 	maxPreviewImage = 2 << 20
+	maxOEmbedBytes  = 256 << 10
 	previewTimeout  = 10 * time.Second
-	maxRedirects    = 3
+	maxRedirects    = 5
 	maxBackfillSeen = 8192
+)
+
+const (
+	defaultYouTubeOEmbed = "https://www.youtube.com/oembed"
+	defaultYouTubeThumb  = "https://i.ytimg.com"
+	defaultVimeoOEmbed   = "https://vimeo.com/api/oembed.json"
 )
 
 const (
@@ -49,6 +57,17 @@ type Preview struct {
 	Image       string        `json:"image,omitempty"`
 	Site        string        `json:"site,omitempty"`
 	Video       *PreviewVideo `json:"video,omitempty"`
+	Removed     bool          `json:"removed,omitempty"`
+}
+
+type oembedPayload struct {
+	Title        string `json:"title"`
+	AuthorName   string `json:"author_name"`
+	Description  string `json:"description"`
+	ProviderName string `json:"provider_name"`
+	ThumbnailURL string `json:"thumbnail_url"`
+	Width        int    `json:"width"`
+	Height       int    `json:"height"`
 }
 
 type openGraph struct {
@@ -69,7 +88,7 @@ func firstLink(body string) string {
 	for loc != "" {
 		last := loc[len(loc)-1]
 		switch {
-		case strings.IndexByte(".,;:!?'\"]}*_", last) >= 0:
+		case strings.IndexByte(".,;:!?'\"]}*", last) >= 0:
 		case last == ')' && strings.Count(loc, ")") > strings.Count(loc, "("):
 		default:
 			u, err := url.Parse(loc)
@@ -108,12 +127,15 @@ func publicIP(ip net.IP) bool {
 }
 
 type previewer struct {
-	client       *http.Client
-	mediaDir     string
-	allowPrivate bool
-	sem          chan struct{}
-	mu           sync.Mutex
-	seen         map[int64]struct{}
+	client         *http.Client
+	mediaDir       string
+	allowPrivate   bool
+	ytOEmbedURL    string
+	ytThumbBase    string
+	vimeoOEmbedURL string
+	sem            chan struct{}
+	mu             sync.Mutex
+	seen           map[int64]struct{}
 }
 
 func newPreviewer(mediaDir string, allowPrivate bool) *previewer {
@@ -128,10 +150,13 @@ func newPreviewer(mediaDir string, allowPrivate bool) *previewer {
 		},
 	}
 	return &previewer{
-		mediaDir:     mediaDir,
-		allowPrivate: allowPrivate,
-		sem:          make(chan struct{}, 4),
-		seen:         make(map[int64]struct{}),
+		mediaDir:       mediaDir,
+		allowPrivate:   allowPrivate,
+		ytOEmbedURL:    defaultYouTubeOEmbed,
+		ytThumbBase:    defaultYouTubeThumb,
+		vimeoOEmbedURL: defaultVimeoOEmbed,
+		sem:            make(chan struct{}, 4),
+		seen:           make(map[int64]struct{}),
 		client: &http.Client{
 			Timeout: previewTimeout,
 			Transport: &http.Transport{
@@ -155,28 +180,172 @@ func newPreviewer(mediaDir string, allowPrivate bool) *previewer {
 	}
 }
 
-func (p *previewer) get(ctx context.Context, rawURL, accept string) (*http.Response, error) {
+func (p *previewer) getStatus(ctx context.Context, rawURL, accept string) (*http.Response, int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; irvc-link-preview)")
 	req.Header.Set("Accept", accept)
 	req.Header.Set("Accept-Language", "en")
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		status := resp.StatusCode
 		resp.Body.Close()
-		return nil, errors.New("status " + resp.Status)
+		return nil, status, errors.New("status " + resp.Status)
 	}
-	return resp, nil
+	return resp, resp.StatusCode, nil
+}
+
+func (p *previewer) get(ctx context.Context, rawURL, accept string) (*http.Response, error) {
+	resp, _, err := p.getStatus(ctx, rawURL, accept)
+	return resp, err
+}
+
+func (p *previewer) fetchOEmbed(ctx context.Context, endpoint, targetURL string) (*oembedPayload, int, error) {
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return nil, 0, err
+	}
+	q := u.Query()
+	q.Set("url", targetURL)
+	if strings.HasSuffix(u.Path, "/oembed") {
+		q.Set("format", "json")
+	}
+	u.RawQuery = q.Encode()
+	resp, status, err := p.getStatus(ctx, u.String(), "application/json")
+	if err != nil {
+		return nil, status, err
+	}
+	defer resp.Body.Close()
+	var oe oembedPayload
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxOEmbedBytes)).Decode(&oe); err != nil {
+		return nil, status, err
+	}
+	return &oe, status, nil
+}
+
+func (p *previewer) cacheHTTPImage(ctx context.Context, raw string) string {
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return ""
+	}
+	return p.cacheImage(ctx, u.String())
+}
+
+func (p *previewer) fetchVideoOEmbed(ctx context.Context, link string, parsed *url.URL) (*Preview, bool) {
+	if ytID := youtubeVideoID(parsed); ytID != "" && p.ytOEmbedURL != "" {
+		embed := canonicalEmbedURL(parsed)
+		oe, status, err := p.fetchOEmbed(ctx, p.ytOEmbedURL, "https://www.youtube.com/watch?v="+ytID)
+		if status == http.StatusNotFound || status == http.StatusBadRequest {
+			return &Preview{URL: link, Kind: kindNone}, true
+		}
+		if err != nil {
+			log.Printf("preview: youtube oembed %s failed (status=%d): %v", ytID, status, err)
+			return nil, false
+		}
+		thumb := p.cacheHTTPImage(ctx, oe.ThumbnailURL)
+		if thumb == "" && p.ytThumbBase != "" {
+			thumb = p.cacheHTTPImage(ctx, strings.TrimRight(p.ytThumbBase, "/")+"/vi/"+ytID+"/hqdefault.jpg")
+		}
+		site := clip(cleanText(oe.ProviderName), 80)
+		if site == "" {
+			site = "YouTube"
+		}
+		return &Preview{
+			URL:         link,
+			Kind:        kindCard,
+			Title:       clip(cleanText(oe.Title), 200),
+			Description: clip(cleanText(oe.AuthorName), 300),
+			Image:       thumb,
+			Site:        site,
+			Video: &PreviewVideo{
+				URL:    embed,
+				Kind:   videoKindEmbed,
+				Width:  clampVideoDim(oe.Width),
+				Height: clampVideoDim(oe.Height),
+			},
+		}, true
+	}
+
+	if vimeoID, hash := vimeoVideoID(parsed); vimeoID != "" && p.vimeoOEmbedURL != "" {
+		embed := canonicalEmbedURL(parsed)
+		target := "https://vimeo.com/" + vimeoID
+		if hash != "" {
+			target += "/" + hash
+		}
+		oe, status, err := p.fetchOEmbed(ctx, p.vimeoOEmbedURL, target)
+		if status == http.StatusNotFound || status == http.StatusBadRequest {
+			return &Preview{URL: link, Kind: kindNone}, true
+		}
+		if err != nil {
+			log.Printf("preview: vimeo oembed %s failed (status=%d): %v", vimeoID, status, err)
+			return nil, false
+		}
+		desc := cleanText(oe.Description)
+		if desc == "" {
+			desc = cleanText(oe.AuthorName)
+		}
+		site := clip(cleanText(oe.ProviderName), 80)
+		if site == "" {
+			site = "Vimeo"
+		}
+		return &Preview{
+			URL:         link,
+			Kind:        kindCard,
+			Title:       clip(cleanText(oe.Title), 200),
+			Description: clip(desc, 300),
+			Image:       p.cacheHTTPImage(ctx, oe.ThumbnailURL),
+			Site:        site,
+			Video: &PreviewVideo{
+				URL:    embed,
+				Kind:   videoKindEmbed,
+				Width:  clampVideoDim(oe.Width),
+				Height: clampVideoDim(oe.Height),
+			},
+		}, true
+	}
+
+	return nil, false
 }
 
 func (p *previewer) fetch(ctx context.Context, link string) *Preview {
-	resp, err := p.get(ctx, link, "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1")
+	parsed, _ := url.Parse(link)
+	if out, done := p.fetchVideoOEmbed(ctx, link, parsed); done {
+		return out
+	}
+	out := p.fetchHTML(ctx, link)
+	if (out == nil || out.Kind == kindNone) && parsed != nil {
+		if ytID := youtubeVideoID(parsed); ytID != "" && p.ytThumbBase != "" {
+			if thumb := p.cacheHTTPImage(ctx, strings.TrimRight(p.ytThumbBase, "/")+"/vi/"+ytID+"/hqdefault.jpg"); thumb != "" {
+				return &Preview{
+					URL:   link,
+					Kind:  kindCard,
+					Image: thumb,
+					Site:  "YouTube",
+					Video: &PreviewVideo{
+						URL:  canonicalEmbedURL(parsed),
+						Kind: videoKindEmbed,
+					},
+				}
+			}
+		}
+	}
+	return out
+}
+
+func (p *previewer) fetchHTML(ctx context.Context, link string) *Preview {
+	resp, status, err := p.getStatus(ctx, link, "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1")
 	if err != nil {
+		if inferPreviewVideo(link) != nil {
+			log.Printf("preview: fetch %s failed (status=%d): %v", link, status, err)
+		}
 		return nil
 	}
 	defer resp.Body.Close()
@@ -192,11 +361,15 @@ func (p *previewer) fetch(ctx context.Context, link string) *Preview {
 		return out
 	}
 
-	og := parseOpenGraph(io.LimitReader(resp.Body, maxPreviewBytes), ctype)
 	var baseURL *url.URL
 	if resp.Request != nil {
 		baseURL = resp.Request.URL
 	}
+	if baseURL != nil && strings.HasPrefix(strings.ToLower(baseURL.Hostname()), "consent.") {
+		out.Kind = kindNone
+		return out
+	}
+	og := parseOpenGraph(io.LimitReader(resp.Body, maxPreviewBytes), ctype)
 	video := resolvePreviewVideo(baseURL, og.videos, p.allowPrivate)
 	if video == nil && (og.title != "" || og.description != "" || og.image != "") {
 		if baseURL != nil {
@@ -424,12 +597,26 @@ func (p *previewer) claim(msgID int64) bool {
 	return true
 }
 
+func needsPreviewBackfill(m Message) bool {
+	link := firstLink(m.Body)
+	if link == "" {
+		return false
+	}
+	if m.Preview == nil {
+		return true
+	}
+	if m.Preview.Kind == kindNone && !m.Preview.Removed {
+		return m.Preview.URL != link || inferPreviewVideo(link) != nil
+	}
+	return false
+}
+
 func (s *Server) backfillPreviews(msgs []Message) {
 	if s.previews == nil {
 		return
 	}
 	for _, m := range msgs {
-		if m.Preview != nil || firstLink(m.Body) == "" {
+		if !needsPreviewBackfill(m) {
 			continue
 		}
 		if s.previews.claim(m.ID) {
@@ -453,7 +640,8 @@ func (s *Server) refreshPreview(msgID int64) {
 
 	var next *Preview
 	if link != "" {
-		if old != nil && old.URL == link {
+		retryNone := old != nil && old.Kind == kindNone && !old.Removed && (old.URL != link || inferPreviewVideo(link) != nil)
+		if old != nil && old.URL == link && !retryNone {
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), previewTimeout)
@@ -522,7 +710,7 @@ func (s *Server) removePreview(msgID, userID int64) (channelID int64, err error)
 	if old == nil || old.Kind != kindCard {
 		return channelID, errNoPreview
 	}
-	b, _ := json.Marshal(Preview{URL: old.URL, Kind: kindNone})
+	b, _ := json.Marshal(Preview{URL: old.URL, Kind: kindNone, Removed: true})
 	if _, err := s.db.Exec(`UPDATE messages SET preview = ? WHERE id = ?`, string(b), msgID); err != nil {
 		return 0, err
 	}
