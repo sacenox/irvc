@@ -45,11 +45,14 @@ function FileAttachment({ href, label }: { href: string; label?: string }) {
   );
 }
 
+const giphyMediaHost = /^(media\d*|i)\.giphy\.com$/;
+
 function externalHost(server: ServerClient, src: string) {
   const own = server.origin || window.location.origin;
   try {
     const url = new URL(server.mediaUrl(src), own);
-    return url.origin === new URL(own).origin ? null : url.host;
+    const trusted = url.protocol === "https:" && giphyMediaHost.test(url.host);
+    return trusted || url.origin === new URL(own).origin ? null : url.host;
   } catch {
     return src;
   }

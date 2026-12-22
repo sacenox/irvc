@@ -105,7 +105,13 @@ const key = "irvc.settings";
 
 export function loadSettings(): Settings {
   try {
-    return normalizeSettings(JSON.parse(localStorage.getItem(key) ?? "{}") as Partial<Settings>);
+    const { mutedMentions, ...stored } = JSON.parse(localStorage.getItem(key) ?? "{}") as Partial<
+      Settings & { mutedMentions: unknown }
+    >;
+    if (mutedMentions && localStorage.getItem("irvc.mutedMentions") === null) {
+      localStorage.setItem("irvc.mutedMentions", JSON.stringify(mutedMentions));
+    }
+    return normalizeSettings(stored);
   } catch {
     return defaultSettings;
   }

@@ -7,6 +7,7 @@ export interface AppTheme {
   prefs: ThemePrefs;
   chosen: boolean;
   replace: (prefs: ThemePrefs) => void;
+  reset: () => void;
   setMode: (mode: Mode) => void;
   setPreset: (preset: PresetId) => void;
   setToken: (token: Token, color: string) => void;
@@ -31,6 +32,7 @@ export function AppPrefsProvider({ children }: { children: ReactNode }) {
       prefs: theme.prefs,
       chosen: theme.chosen,
       replace: theme.replace,
+      reset: theme.reset,
       setMode: theme.setMode,
       setPreset: theme.setPreset,
       setToken: theme.setToken,
@@ -41,6 +43,7 @@ export function AppPrefsProvider({ children }: { children: ReactNode }) {
       theme.prefs,
       theme.chosen,
       theme.replace,
+      theme.reset,
       theme.setMode,
       theme.setPreset,
       theme.setToken,

@@ -254,11 +254,15 @@ func linkedMedia(q rowQuerier, where string, args ...any) (map[string]bool, erro
 		if err := rows.Scan(&text); err != nil {
 			return nil, err
 		}
-		for _, m := range mediaLink.FindAllStringSubmatch(text, -1) {
-			names[m[1]] = true
-		}
+		addMediaNames(names, text)
 	}
 	return names, rows.Err()
+}
+
+func addMediaNames(names map[string]bool, text string) {
+	for _, m := range mediaLink.FindAllStringSubmatch(text, -1) {
+		names[m[1]] = true
+	}
 }
 
 func (s *Server) removeOrphanedMedia(names map[string]bool) {

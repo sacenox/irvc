@@ -773,8 +773,10 @@ func (s *Server) handleSendMessage(c *gin.Context) {
 		return
 	}
 	s.notifyChannel(channelID, event{Type: "message", Message: &msg})
-	if err := s.advanceRead(user.ID, channelID, id); err != nil {
-		log.Printf("advance read state of user %d in channel %d: %v", user.ID, channelID, err)
+	if req.ThreadRootID == 0 {
+		if err := s.advanceRead(user.ID, channelID, id); err != nil {
+			log.Printf("advance read state of user %d in channel %d: %v", user.ID, channelID, err)
+		}
 	}
 	s.previews.claim(id)
 	go s.refreshPreview(id)
@@ -800,6 +802,11 @@ func (s *Server) handleEditMessage(c *gin.Context) {
 	if !s.checkOwnMessage(c, msgID, user.ID) {
 		return
 	}
+	media, err := linkedMedia(s.db, `id = ?`, msgID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+		return
+	}
 	now := time.Now().Unix()
 	var m Message
 	err = s.db.QueryRow(
@@ -816,6 +823,7 @@ func (s *Server) handleEditMessage(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
 	}
+	s.removeOrphanedMedia(media)
 	if err := s.recordMentions(m); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
