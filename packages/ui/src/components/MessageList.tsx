@@ -36,6 +36,7 @@ type ScrollState = {
   smoothJumping: boolean;
   smoothTimer: number | null;
   wasHidden: boolean;
+  onStickChange?: (atBottom: boolean) => void;
 };
 
 function findAnchor(el: HTMLElement): Anchor | null {
@@ -65,6 +66,7 @@ function syncMetrics(el: HTMLDivElement, s: ScrollState) {
 }
 
 function setStick(el: HTMLDivElement, s: ScrollState, next: boolean) {
+  if (s.stick !== next) s.onStickChange?.(next);
   s.stick = next;
   el.style.overflowAnchor = next ? "none" : "auto";
   if (next) s.anchor = null;
@@ -189,6 +191,7 @@ export default function MessageList({
   onEditBody,
   onCancelEdit,
   onSaveEdit,
+  onStickChange,
 }: {
   messages: Message[];
   hasMore: boolean;
@@ -215,6 +218,7 @@ export default function MessageList({
   onEditBody: (body: string) => void;
   onCancelEdit: () => void;
   onSaveEdit: () => void;
+  onStickChange?: (atBottom: boolean) => void;
 }) {
   const list = useRef<HTMLDivElement>(null);
   const scrollState = useRef<ScrollState>({
@@ -230,6 +234,7 @@ export default function MessageList({
     smoothTimer: null,
     wasHidden: false,
   });
+  scrollState.current.onStickChange = onStickChange;
   const jumpTargetRef = useRef(jumpTarget);
   jumpTargetRef.current = jumpTarget;
   const messageCountRef = useRef(messages.length);
@@ -303,6 +308,10 @@ export default function MessageList({
   };
   const applyJumpRef = useRef(applyJump);
   applyJumpRef.current = applyJump;
+
+  useLayoutEffect(() => {
+    scrollState.current.onStickChange?.(true);
+  }, []);
 
   useLayoutEffect(() => {
     const el = list.current;

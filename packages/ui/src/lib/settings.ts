@@ -105,17 +105,20 @@ const key = "irvc.settings";
 
 export function loadSettings(): Settings {
   try {
-    const raw = JSON.parse(localStorage.getItem(key) ?? "{}") as Partial<Settings>;
-    const merged = { ...defaultSettings, ...raw };
-    return {
-      ...merged,
-      fontSize: clampFontSize(merged.fontSize),
-      font: merged.font in uiFontStacks ? merged.font : defaultSettings.font,
-      monoFont: merged.monoFont in monoFontStacks ? merged.monoFont : defaultSettings.monoFont,
-    };
+    return normalizeSettings(JSON.parse(localStorage.getItem(key) ?? "{}") as Partial<Settings>);
   } catch {
     return defaultSettings;
   }
+}
+
+export function normalizeSettings(raw: Partial<Settings>): Settings {
+  const merged = { ...defaultSettings, ...raw };
+  return {
+    ...merged,
+    fontSize: clampFontSize(merged.fontSize),
+    font: merged.font in uiFontStacks ? merged.font : defaultSettings.font,
+    monoFont: merged.monoFont in monoFontStacks ? merged.monoFont : defaultSettings.monoFont,
+  };
 }
 
 export function applyTypography(settings: Pick<Settings, "fontSize" | "font" | "monoFont">) {

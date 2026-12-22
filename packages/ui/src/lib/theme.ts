@@ -78,7 +78,10 @@ export function loadPrefs(): ThemePrefs {
   if (raw === "light" || raw === "dark") return { ...defaultPrefs, mode: raw };
   if (presets.some((p) => p.id === raw)) return { ...defaultPrefs, preset: raw as PresetId };
   if (!raw || typeof raw !== "object") return { ...defaultPrefs, mode: systemMode() };
-  const p = raw as Partial<ThemePrefs>;
+  return parsePrefs(raw as Partial<ThemePrefs>);
+}
+
+export function parsePrefs(p: Partial<ThemePrefs>): ThemePrefs {
   const mode: Mode = p.mode === "dark" ? "dark" : "light";
   const overrides = { light: p.overrides?.light ?? {}, dark: p.overrides?.dark ?? {} };
   let preset: PresetId = presets.some((x) => x.id === p.preset)
@@ -183,6 +186,8 @@ export function useTheme() {
     (skittles: boolean) => commit((p) => ({ ...p, skittles })),
     [commit],
   );
+  const replace = useCallback((next: ThemePrefs) => commit(() => parsePrefs(next)), [commit]);
+  const chosen = persisted.current;
 
-  return { prefs, setMode, setPreset, setToken, setScheme, setSkittles };
+  return { prefs, chosen, replace, setMode, setPreset, setToken, setScheme, setSkittles };
 }
