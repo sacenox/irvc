@@ -47,6 +47,14 @@ export interface CustomEmoji {
   createdBy?: number;
 }
 
+export interface PreviewVideo {
+  url: string;
+  kind: "embed" | "stream";
+  type?: string;
+  width?: number;
+  height?: number;
+}
+
 export interface Preview {
   url: string;
   kind: "card" | "image" | "other" | "none";
@@ -54,6 +62,7 @@ export interface Preview {
   description?: string;
   image?: string;
   site?: string;
+  video?: PreviewVideo;
 }
 
 export interface ReplyRef {

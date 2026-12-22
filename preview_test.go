@@ -114,16 +114,309 @@ func TestParseOpenGraphEntities(t *testing.T) {
 		<meta property="og:image" content="a&#0;b&#7;c">
 		</head>`
 	og := parseOpenGraph(strings.NewReader(doc), "text/html; charset=utf-8")
-	for key, want := range map[string]string{
-		"title":       `Tom & Jerry ’s "best"`,
-		"description": "1 < 2 && <b>bold</b>",
-		"site_name":   "Plain & simple",
-	} {
-		if og[key] != want {
-			t.Errorf("og:%s = %q, want %q", key, og[key], want)
-		}
+	if og.title != `Tom & Jerry ’s "best"` {
+		t.Errorf("og:title = %q, want %q", og.title, `Tom & Jerry ’s "best"`)
 	}
-	if strings.ContainsAny(og["image"], "\x00\x07") {
-		t.Errorf("control characters survived: %q", og["image"])
+	if og.description != "1 < 2 && <b>bold</b>" {
+		t.Errorf("og:description = %q, want %q", og.description, "1 < 2 && <b>bold</b>")
+	}
+	if og.siteName != "Plain & simple" {
+		t.Errorf("og:site_name = %q, want %q", og.siteName, "Plain & simple")
+	}
+	if strings.ContainsAny(og.image, "\x00\x07") {
+		t.Errorf("control characters survived: %q", og.image)
+	}
+}
+
+func TestPreviewVideoEmbedsAndTrustBoundary(t *testing.T) {
+	png := []byte("\x89PNG\r\n\x1a\n" + strings.Repeat("x", 64))
+	mux := http.NewServeMux()
+	mux.HandleFunc("/pic.png", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		w.Write(png)
+	})
+	mux.HandleFunc("/youtube", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write([]byte(`<html><head>
+			<meta property="og:site_name" content="YouTube">
+			<meta property="og:title" content="Demo Video">
+			<meta property="og:image" content="/pic.png">
+			<meta property="og:video:url" content="https://www.youtube.com/embed/dQw4w9WgXcQ?start=42&amp;feature=oembed">
+			<meta property="og:video:secure_url" content="https://www.youtube.com/embed/dQw4w9WgXcQ?start=42">
+			<meta property="og:video:type" content="text/html">
+			<meta property="og:video:width" content="1280">
+			<meta property="og:video:height" content="720">
+			<meta property="og:video:tag" content="music">
+		</head></html>`))
+	})
+	mux.HandleFunc("/vimeo-flash-first", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write([]byte(`<html><head>
+			<meta property="og:title" content="Vimeo Clip">
+			<meta property="og:video:url" content="https://vimeo.com/moogaloop.swf?clip_id=76979871">
+			<meta property="og:video:type" content="application/x-shockwave-flash">
+			<meta property="og:video" content="https://player.vimeo.com/video/76979871?h=8272103f6e">
+			<meta property="og:video:url" content="https://player.vimeo.com/video/76979871?h=8272103f6e">
+			<meta property="og:video:secure_url" content="https://player.vimeo.com/video/76979871?h=8272103f6e">
+			<meta property="og:video:type" content="text/html">
+			<meta property="og:video:width" content="1920">
+			<meta property="og:video:height" content="1080">
+		</head></html>`))
+	})
+	mux.HandleFunc("/untrusted-iframe", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write([]byte(`<html><head>
+			<meta property="og:title" content="Sketchy Embed">
+			<meta property="og:video:url" content="https://evil.example/embed/123">
+			<meta property="og:video:type" content="text/html">
+			<meta property="og:video:width" content="640">
+			<meta property="og:video:height" content="360">
+		</head></html>`))
+	})
+	mux.HandleFunc("/direct-mp4", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write([]byte(`<html><head>
+			<meta property="og:video:secure_url" content="https://cdn.example.com/clip.mp4">
+			<meta property="og:video:type" content="video/mp4">
+			<meta property="og:video:width" content="640">
+			<meta property="og:video:height" content="480">
+		</head></html>`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	dir := t.TempDir()
+	p := newPreviewer(dir, true)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	yt := p.fetch(ctx, srv.URL+"/youtube")
+	if yt == nil || yt.Kind != kindCard || yt.Video == nil {
+		t.Fatalf("expected youtube video card, got %+v", yt)
+	}
+	if yt.Video.Kind != videoKindEmbed ||
+		yt.Video.URL != "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?start=42" ||
+		yt.Video.Width != 1280 || yt.Video.Height != 720 {
+		t.Fatalf("unexpected youtube video: %+v", yt.Video)
+	}
+
+	vm := p.fetch(ctx, srv.URL+"/vimeo-flash-first")
+	if vm == nil || vm.Video == nil {
+		t.Fatalf("expected vimeo video card, got %+v", vm)
+	}
+	if vm.Video.Kind != videoKindEmbed ||
+		vm.Video.URL != "https://player.vimeo.com/video/76979871?dnt=1&h=8272103f6e" ||
+		vm.Video.Width != 1920 || vm.Video.Height != 1080 {
+		t.Fatalf("unexpected vimeo video: %+v", vm.Video)
+	}
+
+	untrusted := p.fetch(ctx, srv.URL+"/untrusted-iframe")
+	if untrusted == nil || untrusted.Kind != kindCard || untrusted.Video != nil {
+		t.Fatalf("untrusted iframe host must be ignored, got %+v", untrusted)
+	}
+
+	mp4 := p.fetch(ctx, srv.URL+"/direct-mp4")
+	if mp4 == nil || mp4.Kind != kindCard || mp4.Video == nil {
+		t.Fatalf("video-only direct mp4 page should produce card, got %+v", mp4)
+	}
+	if mp4.Video.Kind != videoKindStream || mp4.Video.Type != "video/mp4" ||
+		mp4.Video.URL != "https://cdn.example.com/clip.mp4" ||
+		mp4.Video.Width != 640 || mp4.Video.Height != 480 {
+		t.Fatalf("unexpected direct mp4 video: %+v", mp4.Video)
+	}
+}
+
+func TestResolvePreviewVideoCases(t *testing.T) {
+	cases := []struct {
+		name         string
+		videos       []ogVideo
+		allowPrivate bool
+		wantKind     string
+		wantURL      string
+		wantType     string
+	}{
+		{
+			name:     "youtube watch with t",
+			videos:   []ogVideo{{url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1m30s", mediaType: "text/html"}},
+			wantKind: videoKindEmbed,
+			wantURL:  "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?start=90",
+		},
+		{
+			name:     "youtu.be short link",
+			videos:   []ogVideo{{url: "https://youtu.be/dQw4w9WgXcQ?t=15"}},
+			wantKind: videoKindEmbed,
+			wantURL:  "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?start=15",
+		},
+		{
+			name:   "youtube invalid id rejected",
+			videos: []ogVideo{{url: "https://www.youtube.com/embed/bad", mediaType: "text/html"}},
+		},
+		{
+			name:     "dailymotion embed",
+			videos:   []ogVideo{{url: "https://www.dailymotion.com/embed/video/x8m3c7q", mediaType: "text/html"}},
+			wantKind: videoKindEmbed,
+			wantURL:  "https://geo.dailymotion.com/player.html?video=x8m3c7q",
+		},
+		{
+			name:     "streamable embed preferred over mp4",
+			videos:   []ogVideo{{url: "https://cdn.streamable.com/x.mp4", mediaType: "video/mp4"}, {url: "https://streamable.com/e/abc123", mediaType: "text/html"}},
+			wantKind: videoKindEmbed,
+			wantURL:  "https://streamable.com/e/abc123",
+		},
+		{
+			name:     "loom embed",
+			videos:   []ogVideo{{url: "https://www.loom.com/embed/0123456789abcdef0123456789abcdef", mediaType: "text/html"}},
+			wantKind: videoKindEmbed,
+			wantURL:  "https://www.loom.com/embed/0123456789abcdef0123456789abcdef",
+		},
+		{
+			name:     "wistia embed",
+			videos:   []ogVideo{{url: "https://fast.wistia.net/embed/iframe/avk9twrrbn", mediaType: "text/html"}},
+			wantKind: videoKindEmbed,
+			wantURL:  "https://fast.wistia.net/embed/iframe/avk9twrrbn",
+		},
+		{
+			name:     "direct webm by extension",
+			videos:   []ogVideo{{url: "https://media.example.org/demo.webm"}},
+			wantKind: videoKindStream,
+			wantURL:  "https://media.example.org/demo.webm",
+			wantType: "video/webm",
+		},
+		{
+			name:   "direct stream rejects http in production",
+			videos: []ogVideo{{url: "http://media.example.org/demo.mp4", mediaType: "video/mp4"}},
+		},
+		{
+			name:   "direct stream rejects private ip in production",
+			videos: []ogVideo{{url: "https://127.0.0.1/demo.mp4", mediaType: "video/mp4"}},
+		},
+		{
+			name:   "direct stream rejects localhost in production",
+			videos: []ogVideo{{url: "https://localhost/demo.mp4", mediaType: "video/mp4"}},
+		},
+		{
+			name:         "direct stream allows http when allowPrivate",
+			videos:       []ogVideo{{url: "http://127.0.0.1:9999/demo.mp4", mediaType: "video/mp4"}},
+			allowPrivate: true,
+			wantKind:     videoKindStream,
+			wantURL:      "http://127.0.0.1:9999/demo.mp4",
+			wantType:     "video/mp4",
+		},
+		{
+			name:   "javascript scheme rejected",
+			videos: []ogVideo{{url: "javascript:alert(1)", mediaType: "text/html"}},
+		},
+		{
+			name:   "flash rejected even on trusted host",
+			videos: []ogVideo{{url: "https://www.youtube.com/v/dQw4w9WgXcQ", mediaType: "application/x-shockwave-flash"}},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := resolvePreviewVideo(nil, tc.videos, tc.allowPrivate)
+			if tc.wantKind == "" {
+				if got != nil {
+					t.Fatalf("got %+v, want nil", got)
+				}
+				return
+			}
+			if got == nil {
+				t.Fatalf("got nil, want %s %s", tc.wantKind, tc.wantURL)
+			}
+			if got.Kind != tc.wantKind || got.URL != tc.wantURL || got.Type != tc.wantType {
+				t.Fatalf("got %+v, want kind=%q url=%q type=%q", got, tc.wantKind, tc.wantURL, tc.wantType)
+			}
+		})
+	}
+}
+
+func TestDecodePreviewLegacyVideo(t *testing.T) {
+	cases := []struct {
+		name    string
+		raw     string
+		wantURL string
+		wantW   int
+	}{
+		{
+			name:    "legacy youtube watch card",
+			raw:     `{"url":"https://www.youtube.com/watch?v=jNQXAC9IVRw&t=1m30s","kind":"card","title":"Me at the zoo","site":"YouTube"}`,
+			wantURL: "https://www.youtube-nocookie.com/embed/jNQXAC9IVRw?start=90",
+		},
+		{
+			name:    "legacy youtu.be card",
+			raw:     `{"url":"https://youtu.be/jNQXAC9IVRw","kind":"card","title":"Me at the zoo"}`,
+			wantURL: "https://www.youtube-nocookie.com/embed/jNQXAC9IVRw",
+		},
+		{
+			name:    "legacy www.youtu.be card",
+			raw:     `{"url":"https://www.youtu.be/jNQXAC9IVRw","kind":"card","title":"Me at the zoo"}`,
+			wantURL: "https://www.youtube-nocookie.com/embed/jNQXAC9IVRw",
+		},
+		{
+			name:    "legacy youtube music card",
+			raw:     `{"url":"https://music.youtube.com/watch?v=jNQXAC9IVRw","kind":"card","title":"Song","site":"YouTube Music"}`,
+			wantURL: "https://www.youtube-nocookie.com/embed/jNQXAC9IVRw",
+		},
+		{
+			name:    "legacy youtube shorts card",
+			raw:     `{"url":"https://www.youtube.com/shorts/aqz-KE-bpKQ","kind":"card","title":"Short"}`,
+			wantURL: "https://www.youtube-nocookie.com/embed/aqz-KE-bpKQ",
+		},
+		{
+			name:    "legacy vimeo channel card",
+			raw:     `{"url":"https://vimeo.com/channels/staffpicks/76979871","kind":"card","title":"Vimeo"}`,
+			wantURL: "https://player.vimeo.com/video/76979871?dnt=1",
+		},
+		{
+			name:    "legacy vimeo manage card",
+			raw:     `{"url":"https://vimeo.com/manage/videos/76979871","kind":"card","title":"Vimeo"}`,
+			wantURL: "https://player.vimeo.com/video/76979871?dnt=1",
+		},
+		{
+			name:    "legacy dai.ly card",
+			raw:     `{"url":"https://dai.ly/x8m3c7q","kind":"card","title":"Daily"}`,
+			wantURL: "https://geo.dailymotion.com/player.html?video=x8m3c7q",
+		},
+		{
+			name:    "legacy loom share card",
+			raw:     `{"url":"https://www.loom.com/share/0123456789abcdef0123456789abcdef","kind":"card","title":"Demo"}`,
+			wantURL: "https://www.loom.com/embed/0123456789abcdef0123456789abcdef",
+		},
+		{
+			name: "non-video card stays plain",
+			raw:  `{"url":"https://example.com/post","kind":"card","title":"Post"}`,
+		},
+		{
+			name: "removed youtube preview stays hidden",
+			raw:  `{"url":"https://www.youtube.com/watch?v=jNQXAC9IVRw","kind":"none"}`,
+		},
+		{
+			name:    "stored video metadata preserved",
+			raw:     `{"url":"https://www.youtube.com/watch?v=jNQXAC9IVRw","kind":"card","title":"Zoo","video":{"url":"https://www.youtube-nocookie.com/embed/jNQXAC9IVRw","kind":"embed","width":960,"height":720}}`,
+			wantURL: "https://www.youtube-nocookie.com/embed/jNQXAC9IVRw",
+			wantW:   960,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := decodePreview(tc.raw)
+			if p == nil {
+				t.Fatal("expected decoded preview")
+			}
+			if tc.wantURL == "" {
+				if p.Video != nil {
+					t.Fatalf("got video %+v, want nil", p.Video)
+				}
+				return
+			}
+			if p.Video == nil || p.Video.Kind != videoKindEmbed || p.Video.URL != tc.wantURL {
+				t.Fatalf("got video %+v, want embed %q", p.Video, tc.wantURL)
+			}
+			if tc.wantW > 0 && p.Video.Width != tc.wantW {
+				t.Fatalf("got width %d, want %d", p.Video.Width, tc.wantW)
+			}
+		})
 	}
 }

@@ -120,6 +120,8 @@ func (s *Server) handleThread(c *gin.Context) {
 	s.attachReplyRefs(replies)
 	rootSlice := []Message{root}
 	s.attachThreadSummaries(rootSlice)
+	s.backfillPreviews(rootSlice)
+	s.backfillPreviews(replies)
 	c.JSON(http.StatusOK, gin.H{"root": rootSlice[0], "replies": replies})
 }
 
@@ -235,6 +237,7 @@ func (s *Server) serveThreads(c *gin.Context, userID, channelFilter int64) {
 		lastReplyIDs = lastReplyIDs[:threadsPage]
 	}
 	s.attachThreadSummaries(messages)
+	s.backfillPreviews(messages)
 
 	items := make([]ThreadItem, 0, len(messages))
 	for i, m := range messages {

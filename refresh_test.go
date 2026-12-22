@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -83,5 +84,61 @@ func TestRemovePreview(t *testing.T) {
 	s.refreshPreview(id)
 	if hits != before || s.messagePreview(id).Kind != kindNone {
 		t.Fatal("the removed link must not be fetched or restored")
+	}
+}
+
+func TestBackfillPreviews(t *testing.T) {
+	var hits atomic.Int32
+	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "text/html")
+		w.Write([]byte(`<head><meta property="og:title" content="Backfilled"></head>`))
+	}))
+	defer page.Close()
+
+	dir := t.TempDir()
+	db := OpenDB(filepath.Join(dir, "t.db"))
+	s := &Server{db: db, hub: newHub(db), previews: newPreviewer(dir, true)}
+	db.Exec(`INSERT INTO users (id, username, pass_hash, created_at) VALUES (1, 'a', 'x', 0)`)
+	var ch int64
+	db.QueryRow(`SELECT id FROM channels WHERE type = 'text' LIMIT 1`).Scan(&ch)
+
+	res, _ := db.Exec(`INSERT INTO messages (channel_id, user_id, body, created_at) VALUES (?, 1, ?, 0)`, ch, "old "+page.URL)
+	missingID, _ := res.LastInsertId()
+	res, _ = db.Exec(
+		`INSERT INTO messages (channel_id, user_id, body, created_at, preview) VALUES (?, 1, ?, 0, ?)`,
+		ch, "removed "+page.URL, `{"url":"`+page.URL+`","kind":"none"}`,
+	)
+	removedID, _ := res.LastInsertId()
+	res, _ = db.Exec(`INSERT INTO messages (channel_id, user_id, body, created_at) VALUES (?, 1, 'no link here', 0)`, ch)
+	plainID, _ := res.LastInsertId()
+
+	viewer := testClient(s.hub, 1, "a")
+
+	batch := []Message{
+		{ID: missingID, ChannelID: ch, Body: "old " + page.URL},
+		{ID: removedID, ChannelID: ch, Body: "removed " + page.URL, Preview: &Preview{URL: page.URL, Kind: kindNone}},
+		{ID: plainID, ChannelID: ch, Body: "no link here"},
+	}
+	s.backfillPreviews(batch)
+	s.backfillPreviews(batch)
+
+	select {
+	case data := <-viewer.send:
+		if ev := string(data); !strings.Contains(ev, `"message_edit"`) || !strings.Contains(ev, `"Backfilled"`) {
+			t.Fatalf("unexpected event %s", ev)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected backfill broadcast")
+	}
+
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("expected exactly 1 backfill fetch, got %d", got)
+	}
+	if p := s.messagePreview(missingID); p == nil || p.Kind != kindCard || p.Title != "Backfilled" {
+		t.Fatalf("expected backfilled card, got %+v", p)
+	}
+	if p := s.messagePreview(removedID); p == nil || p.Kind != kindNone {
+		t.Fatalf("removed preview must stay none, got %+v", p)
 	}
 }
