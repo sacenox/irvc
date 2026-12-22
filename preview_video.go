@@ -46,12 +46,19 @@ var (
 	startTimePattern   = regexp.MustCompile(`^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$`)
 )
 
-func parseVideoDim(raw string) int {
-	n, err := strconv.Atoi(strings.TrimSpace(raw))
-	if err != nil || n <= 0 || n > maxVideoDim {
+func clampVideoDim(n int) int {
+	if n <= 0 || n > maxVideoDim {
 		return 0
 	}
 	return n
+}
+
+func parseVideoDim(raw string) int {
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil {
+		return 0
+	}
+	return clampVideoDim(n)
 }
 
 func splitPathSegments(p string) []string {
@@ -94,37 +101,45 @@ func parseStartSeconds(raw string) string {
 	return strconv.Itoa(total)
 }
 
-func canonicalEmbedURL(u *url.URL) string {
+func youtubeVideoID(u *url.URL) string {
 	if u == nil || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || u.Port() != "" {
 		return ""
 	}
 	host := strings.ToLower(u.Hostname())
 	segs := splitPathSegments(u.Path)
-
+	var id string
 	switch host {
 	case "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtube-nocookie.com", "www.youtube-nocookie.com":
-		var id string
 		if len(segs) == 2 && (segs[0] == "embed" || segs[0] == "v" || segs[0] == "shorts" || segs[0] == "live") {
 			id = segs[1]
 		} else if len(segs) == 1 && segs[0] == "watch" {
 			id = u.Query().Get("v")
 		}
-		return buildYouTubeEmbed(id, u.Query())
-
 	case "youtu.be", "www.youtu.be":
-		if len(segs) != 1 {
-			return ""
+		if len(segs) == 1 {
+			id = segs[0]
 		}
-		return buildYouTubeEmbed(segs[0], u.Query())
+	}
+	if !youtubeIDPattern.MatchString(id) {
+		return ""
+	}
+	return id
+}
 
+func vimeoVideoID(u *url.URL) (string, string) {
+	if u == nil || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || u.Port() != "" {
+		return "", ""
+	}
+	host := strings.ToLower(u.Hostname())
+	segs := splitPathSegments(u.Path)
+	var id, hash string
+	switch host {
 	case "player.vimeo.com":
 		if len(segs) != 2 || segs[0] != "video" || !vimeoIDPattern.MatchString(segs[1]) {
-			return ""
+			return "", ""
 		}
-		return buildVimeoEmbed(segs[1], u.Query().Get("h"))
-
+		id = segs[1]
 	case "vimeo.com", "www.vimeo.com":
-		var id, hash string
 		switch {
 		case (len(segs) == 1 || len(segs) == 2) && vimeoIDPattern.MatchString(segs[0]):
 			id = segs[0]
@@ -138,13 +153,34 @@ func canonicalEmbedURL(u *url.URL) string {
 		case len(segs) == 4 && segs[0] == "groups" && segs[2] == "videos" && vimeoIDPattern.MatchString(segs[3]):
 			id = segs[3]
 		default:
-			return ""
+			return "", ""
 		}
-		if qh := u.Query().Get("h"); qh != "" {
-			hash = qh
-		}
-		return buildVimeoEmbed(id, hash)
+	default:
+		return "", ""
+	}
+	if qh := u.Query().Get("h"); qh != "" {
+		hash = qh
+	}
+	if !vimeoHashPattern.MatchString(hash) {
+		hash = ""
+	}
+	return id, hash
+}
 
+func canonicalEmbedURL(u *url.URL) string {
+	if u == nil || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || u.Port() != "" {
+		return ""
+	}
+	if id := youtubeVideoID(u); id != "" {
+		return buildYouTubeEmbed(id, u.Query())
+	}
+	if id, hash := vimeoVideoID(u); id != "" {
+		return buildVimeoEmbed(id, hash)
+	}
+	host := strings.ToLower(u.Hostname())
+	segs := splitPathSegments(u.Path)
+
+	switch host {
 	case "geo.dailymotion.com":
 		if len(segs) != 1 || segs[0] != "player.html" {
 			return ""
