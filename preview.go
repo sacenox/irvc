@@ -40,12 +40,21 @@ const (
 )
 
 type Preview struct {
-	URL         string `json:"url"`
-	Kind        string `json:"kind"`
-	Title       string `json:"title,omitempty"`
-	Description string `json:"description,omitempty"`
-	Image       string `json:"image,omitempty"`
-	Site        string `json:"site,omitempty"`
+	URL         string        `json:"url"`
+	Kind        string        `json:"kind"`
+	Title       string        `json:"title,omitempty"`
+	Description string        `json:"description,omitempty"`
+	Image       string        `json:"image,omitempty"`
+	Site        string        `json:"site,omitempty"`
+	Video       *PreviewVideo `json:"video,omitempty"`
+}
+
+type openGraph struct {
+	title       string
+	description string
+	image       string
+	siteName    string
+	videos      []ogVideo
 }
 
 var (
@@ -97,9 +106,10 @@ func publicIP(ip net.IP) bool {
 }
 
 type previewer struct {
-	client   *http.Client
-	mediaDir string
-	sem      chan struct{}
+	client       *http.Client
+	mediaDir     string
+	allowPrivate bool
+	sem          chan struct{}
 }
 
 func newPreviewer(mediaDir string, allowPrivate bool) *previewer {
@@ -114,8 +124,9 @@ func newPreviewer(mediaDir string, allowPrivate bool) *previewer {
 		},
 	}
 	return &previewer{
-		mediaDir: mediaDir,
-		sem:      make(chan struct{}, 4),
+		mediaDir:     mediaDir,
+		allowPrivate: allowPrivate,
+		sem:          make(chan struct{}, 4),
 		client: &http.Client{
 			Timeout: previewTimeout,
 			Transport: &http.Transport{
@@ -177,24 +188,30 @@ func (p *previewer) fetch(ctx context.Context, link string) *Preview {
 	}
 
 	og := parseOpenGraph(io.LimitReader(resp.Body, maxPreviewBytes), ctype)
-	if og["title"] == "" && og["description"] == "" && og["image"] == "" {
+	var baseURL *url.URL
+	if resp.Request != nil {
+		baseURL = resp.Request.URL
+	}
+	video := resolvePreviewVideo(baseURL, og.videos, p.allowPrivate)
+	if og.title == "" && og.description == "" && og.image == "" && video == nil {
 		out.Kind = kindNone
 		return out
 	}
 	out.Kind = kindCard
-	out.Title = clip(og["title"], 200)
-	out.Description = clip(og["description"], 300)
-	out.Site = clip(og["site_name"], 80)
-	if img := og["image"]; img != "" && resp.Request != nil {
-		if ref, err := resp.Request.URL.Parse(img); err == nil && (ref.Scheme == "http" || ref.Scheme == "https") {
+	out.Title = clip(og.title, 200)
+	out.Description = clip(og.description, 300)
+	out.Site = clip(og.siteName, 80)
+	out.Video = video
+	if og.image != "" && baseURL != nil {
+		if ref, err := baseURL.Parse(og.image); err == nil && (ref.Scheme == "http" || ref.Scheme == "https") {
 			out.Image = p.cacheImage(ctx, ref.String())
 		}
 	}
 	return out
 }
 
-func parseOpenGraph(r io.Reader, contentType string) map[string]string {
-	og := map[string]string{}
+func parseOpenGraph(r io.Reader, contentType string) openGraph {
+	var og openGraph
 	if cr, err := charset.NewReader(r, contentType); err == nil {
 		r = cr
 	}
@@ -231,8 +248,82 @@ func parseOpenGraph(r io.Reader, contentType string) map[string]string {
 						break
 					}
 				}
-				if key, ok := strings.CutPrefix(prop, "og:"); ok && og[key] == "" {
-					og[key] = cleanText(content)
+				key, ok := strings.CutPrefix(prop, "og:")
+				if !ok {
+					continue
+				}
+				val := cleanText(content)
+				if val == "" {
+					continue
+				}
+				switch key {
+				case "title":
+					if og.title == "" {
+						og.title = val
+					}
+				case "description":
+					if og.description == "" {
+						og.description = val
+					}
+				case "image":
+					if og.image == "" {
+						og.image = val
+					}
+				case "site_name":
+					if og.siteName == "" {
+						og.siteName = val
+					}
+				case "video", "video:url":
+					if len(og.videos) == 0 {
+						og.videos = append(og.videos, ogVideo{url: val})
+					} else {
+						last := &og.videos[len(og.videos)-1]
+						switch {
+						case last.url == "" && (last.secureURL == "" || last.mediaType == ""):
+							last.url = val
+						case last.url == val && last.mediaType == "":
+						case len(og.videos) < maxVideoEntries:
+							og.videos = append(og.videos, ogVideo{url: val})
+						}
+					}
+				case "video:secure_url":
+					if len(og.videos) == 0 {
+						og.videos = append(og.videos, ogVideo{secureURL: val})
+					} else {
+						last := &og.videos[len(og.videos)-1]
+						if last.secureURL == "" {
+							last.secureURL = val
+						} else if len(og.videos) < maxVideoEntries {
+							og.videos = append(og.videos, ogVideo{secureURL: val})
+						}
+					}
+				case "video:type":
+					if len(og.videos) == 0 {
+						og.videos = append(og.videos, ogVideo{mediaType: val})
+					} else {
+						last := &og.videos[len(og.videos)-1]
+						if last.mediaType == "" {
+							last.mediaType = val
+						} else if len(og.videos) < maxVideoEntries {
+							og.videos = append(og.videos, ogVideo{mediaType: val})
+						}
+					}
+				case "video:width":
+					if n := parseVideoDim(val); n > 0 {
+						if len(og.videos) == 0 {
+							og.videos = append(og.videos, ogVideo{width: n})
+						} else if last := &og.videos[len(og.videos)-1]; last.width == 0 {
+							last.width = n
+						}
+					}
+				case "video:height":
+					if n := parseVideoDim(val); n > 0 {
+						if len(og.videos) == 0 {
+							og.videos = append(og.videos, ogVideo{height: n})
+						} else if last := &og.videos[len(og.videos)-1]; last.height == 0 {
+							last.height = n
+						}
+					}
 				}
 			}
 		}
