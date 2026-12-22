@@ -440,6 +440,7 @@ func (s *Server) handleMessages(c *gin.Context) {
 		s.attachReactions(messages)
 		s.attachReplyRefs(messages)
 		s.attachThreadSummaries(messages)
+		s.backfillPreviews(messages)
 		c.JSON(http.StatusOK, gin.H{"messages": messages, "hasMore": hasMore, "hasNewer": hasNewer})
 		return
 	}

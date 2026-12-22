@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ func TestFirstLink(t *testing.T) {
 		"![gif](https://media.giphy.com/a.gif)\nno link":     "",
 		"![gif](https://x.test/a.gif) then http://b.test/ok": "http://b.test/ok",
 		"first https://one.test second https://two.test":     "https://one.test",
+		"watch https://youtu.be/abcdefghij_":                 "https://youtu.be/abcdefghij_",
 		"just text, ftp://nope.test":                         "",
 	}
 	for in, want := range cases {
@@ -419,4 +421,112 @@ func TestDecodePreviewLegacyVideo(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPreviewVideoOEmbedAndFallbacks(t *testing.T) {
+	png := []byte("\x89PNG\r\n\x1a\n" + strings.Repeat("x", 64))
+	var srvURL string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/thumb.png", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		w.Write(png)
+	})
+	mux.HandleFunc("/vi/aqz-KE-bpKQ/hqdefault.jpg", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		w.Write(png)
+	})
+	mux.HandleFunc("/vi/jfKfPfyJRdk/hqdefault.jpg", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		w.Write(png)
+	})
+	mux.HandleFunc("/yt-oembed", func(w http.ResponseWriter, r *http.Request) {
+		target := r.URL.Query().Get("url")
+		switch target {
+		case "https://www.youtube.com/watch?v=jNQXAC9IVRw":
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"title":"Me at the zoo","author_name":"jawed","provider_name":"YouTube","thumbnail_url":"` + srvURL + `/thumb.png","width":200,"height":150}`))
+		case "https://www.youtube.com/watch?v=jfKfPfyJRdk":
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"provider_name":"YouTube"}`))
+		case "https://www.youtube.com/watch?v=00000000000":
+			http.NotFound(w, r)
+		default:
+			http.Error(w, "rate limited", http.StatusTooManyRequests)
+		}
+	})
+	mux.HandleFunc("/vimeo-oembed", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("url") != "https://vimeo.com/76979871/8272103f6e" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"title":"Vimeo Demo","description":"Demo clip","provider_name":"Vimeo","thumbnail_url":"` + srvURL + `/thumb.png","width":640,"height":360}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	srvURL = srv.URL
+
+	dir := t.TempDir()
+	p := newPreviewer(dir, true)
+	p.ytOEmbedURL = srv.URL + "/yt-oembed"
+	p.ytThumbBase = srv.URL
+	p.vimeoOEmbedURL = srv.URL + "/vimeo-oembed"
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	yt := p.fetch(ctx, "https://youtu.be/jNQXAC9IVRw?t=1m30s")
+	if yt == nil || yt.Kind != kindCard || yt.Title != "Me at the zoo" || yt.Description != "jawed" || yt.Site != "YouTube" {
+		t.Fatalf("unexpected youtube oembed card: %+v", yt)
+	}
+	if !strings.HasPrefix(yt.Image, "/api/media/") {
+		t.Fatalf("expected cached thumbnail, got %q", yt.Image)
+	}
+	if yt.Video == nil || yt.Video.URL != "https://www.youtube-nocookie.com/embed/jNQXAC9IVRw?start=90" || yt.Video.Width != 200 || yt.Video.Height != 150 {
+		t.Fatalf("unexpected youtube video: %+v", yt.Video)
+	}
+
+	live := p.fetch(ctx, "https://www.youtube.com/live/jfKfPfyJRdk")
+	if live == nil || live.Kind != kindCard || !strings.HasPrefix(live.Image, "/api/media/") || live.Video == nil || live.Video.URL != "https://www.youtube-nocookie.com/embed/jfKfPfyJRdk" {
+		t.Fatalf("expected live stream thumbnail fallback card, got %+v", live)
+	}
+
+	missing := p.fetch(ctx, "https://www.youtube.com/watch?v=00000000000")
+	if missing == nil || missing.Kind != kindNone {
+		t.Fatalf("expected missing video to be none, got %+v", missing)
+	}
+
+	pBlocked := newPreviewer(dir, true)
+	pBlocked.ytOEmbedURL = srv.URL + "/yt-oembed"
+	pBlocked.ytThumbBase = srv.URL
+	pBlocked.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host == "www.youtube.com" {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Status:     "200 OK",
+				Header:     http.Header{"Content-Type": []string{"text/html; charset=utf-8"}},
+				Body:       io.NopCloser(strings.NewReader(`<html><head><title>Before you continue to YouTube</title></head><body>consent</body></html>`)),
+				Request:    req,
+			}, nil
+		}
+		return http.DefaultTransport.RoundTrip(req)
+	})
+	fallback := pBlocked.fetch(ctx, "https://www.youtube.com/watch?v=aqz-KE-bpKQ")
+	if fallback == nil || fallback.Kind != kindCard || !strings.HasPrefix(fallback.Image, "/api/media/") || fallback.Video == nil || fallback.Video.URL != "https://www.youtube-nocookie.com/embed/aqz-KE-bpKQ" {
+		t.Fatalf("expected ytimg fallback after consent wall, got %+v", fallback)
+	}
+
+	vm := p.fetch(ctx, "https://vimeo.com/76979871/8272103f6e")
+	if vm == nil || vm.Kind != kindCard || vm.Title != "Vimeo Demo" || vm.Description != "Demo clip" || vm.Site != "Vimeo" || !strings.HasPrefix(vm.Image, "/api/media/") {
+		t.Fatalf("unexpected vimeo oembed card: %+v", vm)
+	}
+	if vm.Video == nil || vm.Video.URL != "https://player.vimeo.com/video/76979871?dnt=1&h=8272103f6e" || vm.Video.Width != 640 || vm.Video.Height != 360 {
+		t.Fatalf("unexpected vimeo video: %+v", vm.Video)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
 }
