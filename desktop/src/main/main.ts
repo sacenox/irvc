@@ -20,6 +20,7 @@ import type {
   WindowState,
 } from "../shared/ipc";
 import { AuthBridge, resolveTokensPath } from "./auth-bridge";
+import { installWebRequestHooks, isAllowedEmbedOrigin } from "./embed";
 import { FaviconCache } from "./favicon";
 import { APP_ORIGIN, appUrl, handleAppProtocol, registerAppScheme } from "./protocol";
 import { parseServerInput } from "./server-url";
@@ -33,6 +34,8 @@ const ALLOWED_PERMISSIONS = new Set([
   "fullscreen",
   "display-capture",
 ]);
+
+const EMBED_PERMISSIONS = new Set(["fullscreen"]);
 
 registerAppScheme();
 if (process.platform === "linux") {
@@ -74,12 +77,18 @@ function assertAppSender(event: Electron.IpcMainInvokeEvent): void {
 function configureSessionPermissions(ses: Electron.Session): void {
   ses.setPermissionRequestHandler((_wc, permission, callback, details) => {
     const origin = normalizedOrigin(details.requestingUrl || "");
-    callback(origin === APP_ORIGIN && ALLOWED_PERMISSIONS.has(permission));
+    const allowed =
+      (origin === APP_ORIGIN && ALLOWED_PERMISSIONS.has(permission)) ||
+      (isAllowedEmbedOrigin(origin) && EMBED_PERMISSIONS.has(permission));
+    callback(allowed);
   });
 
   ses.setPermissionCheckHandler((_wc, permission, requestingOrigin) => {
     const origin = normalizedOrigin(requestingOrigin || "");
-    return origin === APP_ORIGIN && ALLOWED_PERMISSIONS.has(permission);
+    return (
+      (origin === APP_ORIGIN && ALLOWED_PERMISSIONS.has(permission)) ||
+      (isAllowedEmbedOrigin(origin) && EMBED_PERMISSIONS.has(permission))
+    );
   });
 
   ses.setDisplayMediaRequestHandler(async (_request, callback) => {
@@ -419,7 +428,7 @@ if (gotLock) {
     };
     const favicons = new FaviconCache(faviconFetch);
     authBridge.syncServers(store.getState().servers);
-    authBridge.installWebRequestHook(session.defaultSession);
+    installWebRequestHooks(session.defaultSession, authBridge);
     configureSessionPermissions(session.defaultSession);
 
     registerIpc(store, authBridge, favicons);

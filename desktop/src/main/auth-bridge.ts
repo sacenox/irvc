@@ -204,22 +204,29 @@ export class AuthBridge {
     return this.tokenByOrigin.get(origin) ?? null;
   }
 
+  applyRequestHeaders(
+    url: string,
+    requestHeaders: Record<string, string>,
+  ): Record<string, string> | null {
+    const token = this.tokenForUrl(url);
+    if (!token) {
+      return null;
+    }
+
+    const requestHeadersOut: Record<string, string> = {};
+    for (const [key, value] of Object.entries(requestHeaders)) {
+      if (key.toLowerCase() !== "authorization") {
+        requestHeadersOut[key] = value;
+      }
+    }
+    requestHeadersOut.Authorization = `Bearer ${token}`;
+    return requestHeadersOut;
+  }
+
   installWebRequestHook(ses: WebRequestSessionLike): void {
     ses.webRequest.onBeforeSendHeaders((details, callback) => {
-      const token = this.tokenForUrl(details.url);
-      if (!token) {
-        callback({});
-        return;
-      }
-
-      const requestHeaders: Record<string, string> = {};
-      for (const [key, value] of Object.entries(details.requestHeaders)) {
-        if (key.toLowerCase() !== "authorization") {
-          requestHeaders[key] = value;
-        }
-      }
-      requestHeaders.Authorization = `Bearer ${token}`;
-      callback({ requestHeaders });
+      const requestHeaders = this.applyRequestHeaders(details.url, details.requestHeaders);
+      callback(requestHeaders ? { requestHeaders } : {});
     });
   }
 }
