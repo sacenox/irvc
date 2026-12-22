@@ -41,7 +41,7 @@ function pick(settings: SyncedSettings, keys: readonly (keyof SyncedSettings)[])
 
 const pushDelay = 300;
 
-function useSettingsSync() {
+function useSettingsSync(userId: number) {
   const server = useServer();
   const { settings, update } = useAppSettings();
   const theme = useAppTheme();
@@ -54,6 +54,7 @@ function useSettingsSync() {
   const sent = useRef<SyncedSettings | null>(null);
   const ready = useRef(false);
   const replaceTheme = theme.replace;
+  const resetTheme = theme.reset;
 
   const receive = useCallback(
     (remote: SyncedSettings) => {
@@ -115,6 +116,18 @@ function useSettingsSync() {
     [],
   );
 
+  const claimCache = useCallback(() => {
+    const ownerKey = server.storageKey("settingsOwner");
+    const owner = localStorage.getItem(ownerKey);
+    localStorage.setItem(ownerKey, String(userId));
+    if (owner === null || owner === String(userId)) return;
+    const defaults = pick(defaultSettings, syncedKeys);
+    local.current = { ...defaults, theme: undefined };
+    confirmed.current = local.current;
+    update(defaults);
+    resetTheme();
+  }, [server, userId, update, resetTheme]);
+
   const hydrate = useCallback(
     (remote: SyncedSettings) => {
       receive(remote);
@@ -124,7 +137,7 @@ function useSettingsSync() {
     [receive, flush],
   );
 
-  return { customised, receive, hydrate };
+  return { claimCache, customised, receive, hydrate };
 }
 
 function readStored(key: string): unknown {
@@ -164,9 +177,9 @@ function removeStoredChannelPrefs(server: ServerClient) {
 
 const muteField = { everyone: "muteEveryone", here: "muteHere" } as const;
 
-export function useSyncedPrefs() {
+export function useSyncedPrefs(userId: number) {
   const server = useServer();
-  const { customised, receive, hydrate } = useSettingsSync();
+  const { claimCache, customised, receive, hydrate } = useSettingsSync(userId);
   const [channels, setChannels] = useState<ChannelPrefs[]>([]);
   const channelsRef = useRef(channels);
   channelsRef.current = channels;
@@ -179,9 +192,10 @@ export function useSyncedPrefs() {
     [server, receive],
   );
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<ChannelPrefs[]> => {
     try {
       let prefs = await server.api<UserPrefs>("/settings");
+      if (server.syncAppPrefs) claimCache();
       const settings = server.syncAppPrefs && !prefs.settings ? customised() : {};
       const imported = prefs.channels.length === 0 ? storedChannelPrefs(server) : [];
       if (Object.values(settings).some((v) => v !== undefined) || imported.length > 0) {
@@ -193,10 +207,12 @@ export function useSyncedPrefs() {
       removeStoredChannelPrefs(server);
       setChannels(prefs.channels);
       if (server.syncAppPrefs) hydrate(prefs.settings ?? {});
+      return prefs.channels;
     } catch (e) {
       toast(`settings not loaded: ${(e as Error).message}`);
+      return channelsRef.current;
     }
-  }, [server, customised, hydrate]);
+  }, [server, claimCache, customised, hydrate]);
 
   const patchChannel = useCallback(
     (channelId: number, patch: Partial<Omit<ChannelPrefs, "channelId">>) => {

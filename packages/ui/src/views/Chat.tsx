@@ -236,10 +236,8 @@ export default function Chat({
   const rangRef = useRef<number | null>(null);
   const voiceState = useRef<VoiceState>({ channelId: 0, muted: false, deafened: false });
   const { settings, update } = useAppSettings();
-  const synced = useSyncedPrefs();
-  const { mutedMentions, hiddenDms } = synced;
-  const hiddenDmsRef = useRef(hiddenDms);
-  hiddenDmsRef.current = hiddenDms;
+  const synced = useSyncedPrefs(user.id);
+  const { mutedMentions, hiddenDms, load: loadSynced } = synced;
   const [visible, setVisible] = useState(() => document.visibilityState === "visible");
   const [scrolledUp, setScrolledUp] = useState<string | null>(null);
   const unreadSync = useRef({ seq: 0, pending: false });
@@ -375,18 +373,19 @@ export default function Chat({
 
   const syncChannels = useCallback(
     (selectInitial: boolean) => {
-      void fetchChannels((cs) => {
+      const prefs = loadSynced();
+      void fetchChannels(async (cs) => {
         setChannels(cs);
         if (!selectInitial) return;
+        const hidden = (await prefs).filter((p) => p.hidden).map((p) => p.channelId);
         const last = loadLastChannel(lastChannelKey);
         const restored = cs.find(
-          (c) =>
-            c.id === last && isChat(c) && !(c.type === "dm" && hiddenDmsRef.current.includes(c.id)),
+          (c) => c.id === last && isChat(c) && !(c.type === "dm" && hidden.includes(c.id)),
         );
         setSelected((s) => s ?? restored ?? firstChannel(cs));
       });
     },
-    [fetchChannels, lastChannelKey],
+    [fetchChannels, lastChannelKey, loadSynced],
   );
 
   const syncChannel = useCallback(
@@ -675,7 +674,6 @@ export default function Chat({
     (reconnected) => {
       send(voiceMessage(voiceState.current));
       mentions.refresh();
-      void synced.load();
       if (!reconnected) return;
       syncChannels(channels.length === 0);
       if (isChat(selected)) syncChannel(selected.id);
@@ -1812,7 +1810,7 @@ export default function Chat({
                     onTyping={sendTyping}
                     onCollapse={collapseAll}
                     onBusyChange={setMainBusy}
-                    onSent={hasNewer ? jumpToLatest : undefined}
+                    onSent={hasNewer || scrolledUp === listKey ? jumpToLatest : undefined}
                     active={active}
                   />
                 </div>
