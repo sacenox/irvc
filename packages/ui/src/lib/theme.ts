@@ -33,8 +33,8 @@ export const tokenLabels: Record<Token, string> = {
 };
 
 export const presets = [
-  { id: "nicotine", label: "80s nicotine" },
   { id: "tuxedo", label: "tuxedo" },
+  { id: "nicotine", label: "80s nicotine" },
   { id: "custom", label: "custom" },
 ] as const;
 
@@ -56,8 +56,8 @@ const key = "irvc.theme";
 
 export const defaultPrefs: ThemePrefs = {
   mode: "light",
-  preset: "nicotine",
-  base: "nicotine",
+  preset: "tuxedo",
+  base: "tuxedo",
   overrides: { light: {}, dark: {} },
   scheme: null,
   skittles: false,
@@ -76,11 +76,23 @@ export function loadPrefs(): ThemePrefs {
     raw = localStorage.getItem(key);
   }
   if (raw === "light" || raw === "dark") return { ...defaultPrefs, mode: raw };
-  if (presets.some((p) => p.id === raw)) return { ...defaultPrefs, preset: raw as PresetId };
+  if (presets.some((p) => p.id === raw))
+    return { ...defaultPrefs, mode: systemMode(), preset: raw as PresetId };
   if (!raw || typeof raw !== "object") return { ...defaultPrefs, mode: systemMode() };
-  const p = raw as Partial<ThemePrefs>;
-  const mode: Mode = p.mode === "dark" ? "dark" : "light";
-  const overrides = { light: p.overrides?.light ?? {}, dark: p.overrides?.dark ?? {} };
+  return parsePrefs(raw as Partial<ThemePrefs>);
+}
+
+const isColor = (value: unknown) => typeof value === "string" && /^#[0-9a-f]{3,8}$/i.test(value);
+
+const parseOverrides = (raw?: Partial<Record<Token, string>>) =>
+  Object.fromEntries(TOKENS.filter((t) => isColor(raw?.[t])).map((t) => [t, raw![t]]));
+
+export function parsePrefs(p: Partial<ThemePrefs>): ThemePrefs {
+  const mode: Mode = p.mode === "light" || p.mode === "dark" ? p.mode : systemMode();
+  const overrides = {
+    light: parseOverrides(p.overrides?.light),
+    dark: parseOverrides(p.overrides?.dark),
+  };
   let preset: PresetId = presets.some((x) => x.id === p.preset)
     ? (p.preset as PresetId)
     : defaultPrefs.preset;
@@ -94,7 +106,10 @@ export function loadPrefs(): ThemePrefs {
     preset,
     base,
     overrides,
-    scheme: p.scheme?.name && Array.isArray(p.scheme.colors) ? p.scheme : null,
+    scheme:
+      p.scheme?.name && Array.isArray(p.scheme.colors) && p.scheme.colors.every(isColor)
+        ? { name: p.scheme.name, colors: p.scheme.colors }
+        : null,
     skittles: p.skittles === true,
   };
 }
@@ -183,6 +198,13 @@ export function useTheme() {
     (skittles: boolean) => commit((p) => ({ ...p, skittles })),
     [commit],
   );
+  const replace = useCallback((next: ThemePrefs) => commit(() => parsePrefs(next)), [commit]);
+  const reset = useCallback(() => {
+    persisted.current = false;
+    localStorage.removeItem(key);
+    setPrefs({ ...defaultPrefs, mode: systemMode() });
+  }, []);
+  const chosen = persisted.current;
 
-  return { prefs, setMode, setPreset, setToken, setScheme, setSkittles };
+  return { prefs, chosen, replace, reset, setMode, setPreset, setToken, setScheme, setSkittles };
 }

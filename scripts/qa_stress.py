@@ -2296,6 +2296,7 @@ def run_suite(browser, base_url, world, out_dir, runner):
             label="topic restored after stress check",
         )
 
+        browser.run("network", "route", "**/api/v1/settings", "--body", '{"settings":{},"channels":[]}')
         browser.eval_json(
             """
             const s = JSON.parse(localStorage.getItem('irvc.settings') || '{}');
@@ -2333,6 +2334,7 @@ def run_suite(browser, base_url, world, out_dir, runner):
             return true;
             """
         )
+        browser.run("network", "unroute", "**/api/v1/settings")
         browser.run("open", base_url)
         browser.wait_for(
             'return getComputedStyle(document.documentElement).fontSize === "17px";',

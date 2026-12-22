@@ -7,6 +7,7 @@ const client = createServerClient({
   authMode: "cookie",
   enableBuildReload: true,
   enableDocumentTitle: true,
+  syncAppPrefs: true,
 });
 
 function readInviteToken(): string | null {

@@ -48,7 +48,7 @@ type Message struct {
 }
 
 func OpenDB(path string) *sql.DB {
-	dsn := path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)"
+	dsn := path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_txlock=immediate"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		log.Fatalf("open db: %v", err)
@@ -133,6 +133,20 @@ CREATE TABLE IF NOT EXISTS read_state (
 	channel_id           INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
 	last_read_message_id INTEGER NOT NULL DEFAULT 0,
 	updated_at           INTEGER NOT NULL,
+	PRIMARY KEY (user_id, channel_id)
+);
+CREATE TABLE IF NOT EXISTS user_settings (
+	user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+	data       TEXT NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS channel_prefs (
+	user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	channel_id    INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+	mute_everyone INTEGER NOT NULL DEFAULT 0,
+	mute_here     INTEGER NOT NULL DEFAULT 0,
+	hidden        INTEGER NOT NULL DEFAULT 0,
+	updated_at    INTEGER NOT NULL,
 	PRIMARY KEY (user_id, channel_id)
 );
 CREATE TABLE IF NOT EXISTS members (

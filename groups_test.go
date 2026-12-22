@@ -150,8 +150,8 @@ func TestGroupEventsReachOnlyMembers(t *testing.T) {
 	s.hub.typing(cat, ch.ID)
 	s.hub.typing(dan, ch.ID)
 	s.want(t, r, 204, "ana", "DELETE", message, "")
-	if len(ana.send) != 7 || len(bob.send) != 7 || len(cat.send) != 7 {
-		t.Fatalf("members got %d, %d, %d events, want 7 each", len(ana.send), len(bob.send), len(cat.send))
+	if len(ana.send) != 8 || len(bob.send) != 7 || len(cat.send) != 7 {
+		t.Fatalf("members got %d, %d, %d events, want 8 with the author's read_state, 7 and 7", len(ana.send), len(bob.send), len(cat.send))
 	}
 	if got(dan) {
 		t.Fatalf("a non-member got %s", <-dan.send)

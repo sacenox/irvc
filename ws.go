@@ -29,6 +29,9 @@ type event struct {
 	Emoji     *CustomEmoji               `json:"emoji,omitempty"`
 	EmojiName string                     `json:"emojiName,omitempty"`
 	Build     string                     `json:"build,omitempty"`
+
+	LastReadMessageID int64      `json:"lastReadMessageId,omitempty"`
+	Prefs             *userPrefs `json:"prefs,omitempty"`
 }
 
 type VoiceOccupant struct {
@@ -45,15 +48,16 @@ type wsIn struct {
 }
 
 type client struct {
-	hub      *hub
-	userID   int64
-	username string
-	voiceID  int64
-	typedAt  time.Time
-	muted    bool
-	deafened bool
-	conn     *websocket.Conn
-	send     chan []byte
+	hub       *hub
+	userID    int64
+	sessionID string
+	username  string
+	voiceID   int64
+	typedAt   time.Time
+	muted     bool
+	deafened  bool
+	conn      *websocket.Conn
+	send      chan []byte
 }
 
 type hub struct {
@@ -104,6 +108,18 @@ func (h *hub) unregister(c *client) {
 	h.broadcastPresence()
 }
 
+func (h *hub) disconnect(match func(*client) bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, set := range h.clients {
+		for c := range set {
+			if match(c) {
+				c.conn.Close()
+			}
+		}
+	}
+}
+
 func (h *hub) clearVoiceLocked(c *client) {
 	if c.voiceID == 0 {
 		return
@@ -131,6 +147,16 @@ func (h *hub) setVoice(c *client, channelID int64, muted, deafened bool) {
 	}
 	h.mu.Unlock()
 	h.broadcastPresence()
+}
+
+func (h *hub) joinVoice(c *client, channelID int64, muted, deafened bool) {
+	if channelID != 0 {
+		chType, users, err := channelUsers(h.db, channelID)
+		if err != nil || (chType != "voice" && chType != "dm") || !slices.Contains(users, c.userID) {
+			return
+		}
+	}
+	h.setVoice(c, channelID, muted, deafened)
 }
 
 const typingEvery = 2 * time.Second
@@ -364,12 +390,18 @@ var upgrader = websocket.Upgrader{
 
 func (s *Server) handleWS(c *gin.Context) {
 	user := c.MustGet("user").(User)
+	sessionID, hasSession := s.requestSession(c)
 	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
 		return
 	}
-	cl := &client{hub: s.hub, userID: user.ID, username: user.Username, conn: conn, send: make(chan []byte, 64)}
+	cl := &client{hub: s.hub, userID: user.ID, sessionID: sessionID, username: user.Username, conn: conn, send: make(chan []byte, 64)}
 	s.hub.register(cl)
+	if hasSession {
+		if _, ok := s.sessionUser(sessionID); !ok {
+			conn.Close()
+		}
+	}
 	go cl.writePump()
 	cl.readPump()
 }
@@ -403,7 +435,7 @@ func (c *client) readPump() {
 		}
 		switch in.Type {
 		case "voice":
-			c.hub.setVoice(c, in.ChannelID, in.Muted, in.Deafened)
+			c.hub.joinVoice(c, in.ChannelID, in.Muted, in.Deafened)
 		case "typing":
 			c.hub.typing(c, in.ChannelID)
 		case "ping":

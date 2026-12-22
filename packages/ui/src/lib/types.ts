@@ -1,3 +1,5 @@
+import type { SyncedSettings } from "./sync";
+
 export interface User {
   id: number;
   username: string;
@@ -150,6 +152,18 @@ export interface VoiceOccupant {
   deafened: boolean;
 }
 
+export interface ChannelPrefs {
+  channelId: number;
+  muteEveryone: boolean;
+  muteHere: boolean;
+  hidden: boolean;
+}
+
+export interface UserPrefs {
+  settings: SyncedSettings | null;
+  channels: ChannelPrefs[];
+}
+
 export interface WSEvent {
   type:
     | "message"
@@ -166,7 +180,11 @@ export interface WSEvent {
     | "typing"
     | "mentions"
     | "emoji_add"
-    | "emoji_delete";
+    | "emoji_delete"
+    | "read_state"
+    | "settings";
+  prefs?: UserPrefs;
+  lastReadMessageId?: number;
   message?: Message;
   users?: string[];
   roster?: UserSummary[];

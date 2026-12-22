@@ -16,11 +16,12 @@ The same 50 seconds as a video you can pause: [docs/showcase.mp4](docs/showcase.
   Markdown, code blocks, link previews, inline replies, threads (with a threads
   view, resizable panel, and full-view mode), Unicode and custom emoji
   reactions, pins, user status messages, editing and deleting. History loads as
-  you scroll, and unread counts follow you across devices.
+  you scroll, and unread counts follow you across devices: reading on one
+  clears the others.
 - **Search.** Full-text message search across channels, DMs, groups, and
   threads, filterable by channel and author, with jump to message.
 - **Mentions.** `@name`, `@everyone` and `@here`, with a view that lists yours.
-  You can mute `@everyone` and `@here` per channel.
+  You can mute `@everyone` and `@here` per channel, on all your devices.
 - **Files and media.** Attach, paste, or drop any file into a message. Images
   and videos render inline; other files serve as safe downloads. With a Giphy
   key, `/gif` and the GIF picker search for one.
@@ -31,7 +32,8 @@ The same 50 seconds as a video you can pause: [docs/showcase.mp4](docs/showcase.
   ring. Share a screen, with its audio, into any call.
 - **Themes.** Dark and light modes, built-in and terminal color palettes, your
   own colors for every role, UI and code font choices, and a 13px to 22px text
-  size slider.
+  size slider. Your appearance and chat preferences follow your account in the
+  web app.
 - **Accounts.** Invite only. Each invite link works once and expires in 14
   days. Bot accounts can be created via the CLI with bearer tokens. Every user
   can generate a single-use recovery code in server settings, and optionally
@@ -140,6 +142,9 @@ LiveKit and [Caddy](https://caddyserver.com) on one Linux host, with systemd.
        livekit.example.com {
        	reverse_proxy 127.0.0.1:7880
        }
+
+   Keep the proxy on the same host. irvc only trusts `X-Forwarded-For` from
+   loopback, so behind a remote proxy every user shares one login rate limit.
 
 4. Give LiveKit a port range and let it advertise the host's public address.
 

@@ -1,9 +1,11 @@
 package main
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"mime/multipart"
 	"net/http"
@@ -28,6 +30,7 @@ var mediaExt = map[string]string{
 
 var (
 	mediaName = regexp.MustCompile(`^[A-Za-z0-9_-]+(?:\.[a-z0-9]{1,16}){1,2}$`)
+	mediaLink = regexp.MustCompile(`/api/(?:v1/)?media/([A-Za-z0-9_-]+(?:\.[a-z0-9]{1,16}){1,2})`)
 	extPart   = regexp.MustCompile(`^[a-z0-9]{1,16}$`)
 )
 
@@ -233,4 +236,58 @@ func (s *Server) handleMedia(c *gin.Context) {
 		c.Header("Content-Disposition", "attachment")
 	}
 	http.ServeContent(c.Writer, c.Request, name, info.ModTime(), f)
+}
+
+type rowQuerier interface {
+	Query(query string, args ...any) (*sql.Rows, error)
+}
+
+func linkedMedia(q rowQuerier, where string, args ...any) (map[string]bool, error) {
+	rows, err := q.Query(`SELECT body || ' ' || COALESCE(preview, '') FROM messages WHERE `+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	names := map[string]bool{}
+	for rows.Next() {
+		var text string
+		if err := rows.Scan(&text); err != nil {
+			return nil, err
+		}
+		addMediaNames(names, text)
+	}
+	return names, rows.Err()
+}
+
+func addMediaNames(names map[string]bool, text string) {
+	for _, m := range mediaLink.FindAllStringSubmatch(text, -1) {
+		names[m[1]] = true
+	}
+}
+
+func (s *Server) removeOrphanedMedia(names map[string]bool) {
+	if len(names) == 0 {
+		return
+	}
+	linked, err := linkedMedia(s.db, `body LIKE '%/media/%' OR preview LIKE '%/media/%'`)
+	if err != nil {
+		log.Printf("find linked media: %v", err)
+		return
+	}
+	for name := range names {
+		if linked[name] {
+			continue
+		}
+		var emoji bool
+		if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM emojis WHERE media_name = ?)`, name).Scan(&emoji); err != nil {
+			log.Printf("check emoji media: %v", err)
+			return
+		}
+		if emoji {
+			continue
+		}
+		if err := os.Remove(filepath.Join(s.cfg.MediaDir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			log.Printf("remove deleted upload: %v", err)
+		}
+	}
 }

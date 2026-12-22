@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useServer } from "./server";
+import { ApiError, useServer } from "./server";
 import type { WSEvent } from "./types";
 
 const PING = 15_000;
@@ -11,14 +11,17 @@ const WAKE_HIDDEN = 5_000;
 export function usePresence(
   onEvent: (ev: WSEvent) => void,
   onOpen: (reconnected: boolean) => void,
+  onExpired: () => void,
 ) {
   const server = useServer();
   const [connected, setConnected] = useState(false);
   const socket = useRef<WebSocket | null>(null);
   const event = useRef(onEvent);
   const opened = useRef(onOpen);
+  const expired = useRef(onExpired);
   event.current = onEvent;
   opened.current = onOpen;
+  expired.current = onExpired;
 
   useEffect(() => {
     let reconnecting = 0;
@@ -37,7 +40,14 @@ export function usePresence(
       pongTimer = 0;
     };
 
+    const checkSession = () => {
+      server.api("/me").catch((e) => {
+        if (!closed && e instanceof ApiError && e.status === 401) expired.current();
+      });
+    };
+
     const schedule = () => {
+      checkSession();
       window.clearTimeout(reconnecting);
       const wait = Math.min(1000 * 2 ** retry++, MAX_BACKOFF) * (0.5 + Math.random());
       reconnecting = window.setTimeout(() => {

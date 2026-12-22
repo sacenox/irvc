@@ -23,6 +23,7 @@ import {
   type TriggerMenuDataItem,
 } from "@ui-sdk/react/trigger-menu";
 import { Button, IconButton, Popover, PopoverContent, PopoverTrigger } from "../ui";
+import { useDraft, type Drafts } from "../lib/drafts";
 import { standardEmojis, useEmojis, type EmojiItem } from "../lib/emoji";
 import { uploadMarkdown } from "../lib/media";
 import { groupMentions } from "../lib/mentions";
@@ -38,6 +39,7 @@ const maxSuggestions = 8;
 type TriggerItem = TriggerMenuDataItem<string>;
 
 export default function Composer({
+  drafts,
   channel,
   users,
   replyTo,
@@ -51,6 +53,7 @@ export default function Composer({
   onSent,
   active = true,
 }: {
+  drafts: Drafts;
   channel: Channel;
   users: UserSummary[];
   replyTo?: Message | null;
@@ -66,7 +69,7 @@ export default function Composer({
 }) {
   const server = useServer();
   const { custom: customEmojis, showCustom, autocomplete: emojiAutocomplete } = useEmojis();
-  const [body, setBody] = useState("");
+  const [body, setBody] = useDraft(drafts, `${channel.id}:${threadRootId ?? 0}`);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [picker, setPicker] = useState<GifPickerState | null>(null);
   const [dragging, setDragging] = useState(false);

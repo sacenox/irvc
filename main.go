@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,6 +31,7 @@ type Server struct {
 	loginLimiter    *rateLimiter
 	claimLimiter    *rateLimiter
 	recoveryLimiter *rateLimiter
+	prefsMu         sync.Mutex
 }
 
 func usage(fs *flag.FlagSet) func() {
@@ -140,6 +143,15 @@ func makeInvite(db *sql.DB) {
 	fmt.Printf("invite url:   /join?token=%s\n", token)
 }
 
+func newEngine() *gin.Engine {
+	r := gin.New()
+	r.Use(gin.LoggerWithFormatter(formatRequestLog), gin.CustomRecoveryWithWriter(nil, logPanic))
+	if err := r.SetTrustedProxies([]string{"127.0.0.1", "::1"}); err != nil {
+		log.Fatalf("trusted proxies: %v", err)
+	}
+	return r
+}
+
 func runServer(cfg *Config, db *sql.DB) {
 	if cfg.SessionSecret == "" {
 		log.Fatal("IRVC_SESSION_SECRET is required")
@@ -157,7 +169,7 @@ func runServer(cfg *Config, db *sql.DB) {
 	_, _ = s.hub.syncInactive(time.Now())
 	go s.runInactivitySweep()
 
-	r := gin.Default()
+	r := newEngine()
 	s.mountAPI(r)
 	serveFrontend(r)
 
@@ -166,6 +178,31 @@ func runServer(cfg *Config, db *sql.DB) {
 	if err := r.Run(addr); err != nil {
 		log.Fatal(err)
 	}
+}
+
+var inviteTokenPath = regexp.MustCompile(`/invites/[^/?]+`)
+
+func formatRequestLog(p gin.LogFormatterParams) string {
+	path, _, _ := strings.Cut(p.Path, "?")
+	return fmt.Sprintf("%s | %d | %v | %s | %s %s\n",
+		p.TimeStamp.Format("2006/01/02 15:04:05"), p.StatusCode, p.Latency, p.ClientIP, p.Method,
+		inviteTokenPath.ReplaceAllString(path, "/invites/***"),
+	)
+}
+
+func logPanic(c *gin.Context, rec any) {
+	log.Printf("panic in %s %s: %v\n%s", c.Request.Method, c.FullPath(), rec, debug.Stack())
+	c.AbortWithStatus(http.StatusInternalServerError)
+}
+
+const maxJSONBody = 1 << 20
+
+func limitJSONBody(c *gin.Context) {
+	if c.Request.ContentLength > maxJSONBody {
+		c.AbortWithStatusJSON(http.StatusRequestEntityTooLarge, gin.H{"error": "request body is larger than 1 MB"})
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxJSONBody)
 }
 
 func apiHeadersMiddleware(c *gin.Context) {
@@ -208,6 +245,10 @@ func (s *Server) registerAPIRoutes(api *gin.RouterGroup) {
 		s.recoveryLimiter = newRateLimiter(10, time.Minute)
 	}
 
+	api.POST("/upload", s.requireAuth, s.handleUpload)
+	api.POST("/emojis", s.requireAuth, s.requireTrusted, s.handleCreateEmoji)
+
+	api.Use(limitJSONBody)
 	api.GET("/info", s.handleInfo)
 	api.POST("/claim", s.rateLimited(s.claimLimiter), s.handleClaim)
 	api.POST("/login", s.rateLimited(s.loginLimiter), s.handleLogin)
@@ -223,6 +264,10 @@ func (s *Server) registerAPIRoutes(api *gin.RouterGroup) {
 	authed.POST("/me/recovery/code", s.handleRotateRecoveryCode)
 	authed.PUT("/me/recovery/email", s.handleSetRecoveryEmail)
 	authed.GET("/users", s.handleUsers)
+	authed.GET("/settings", s.handleGetSettings)
+	authed.PATCH("/settings", s.handleUpdateSettings)
+	authed.POST("/settings/import", s.handleImportSettings)
+	authed.PATCH("/channels/:id/prefs", s.handleUpdateChannelPrefs)
 	authed.POST("/logout", s.handleLogout)
 	authed.GET("/channels", s.handleChannels)
 	authed.POST("/channels", s.requireTrusted, s.handleCreateChannel)
@@ -254,9 +299,7 @@ func (s *Server) registerAPIRoutes(api *gin.RouterGroup) {
 	authed.GET("/gifs", s.handleGifs)
 	authed.GET("/emojis", s.handleEmojis)
 	authed.GET("/emojis/file/:name", s.handleEmojiFile)
-	authed.POST("/emojis", s.requireTrusted, s.handleCreateEmoji)
 	authed.DELETE("/emojis/:name", s.requireTrusted, s.handleDeleteEmoji)
-	authed.POST("/upload", s.handleUpload)
 	authed.GET("/media/:name", s.handleMedia)
 	authed.GET("/ws", s.handleWS)
 }

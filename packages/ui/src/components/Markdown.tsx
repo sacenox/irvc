@@ -1,11 +1,18 @@
-import { Component, createContext, isValidElement, useContext, type ReactNode } from "react";
+import {
+  Component,
+  createContext,
+  isValidElement,
+  useContext,
+  useState,
+  type ReactNode,
+} from "react";
 import ReactMarkdown from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
-import { ChevronDown, ChevronRight, Download, File } from "lucide-react";
+import { ChevronDown, ChevronRight, Download, File, ImageDown } from "lucide-react";
 import { replaceShortcodes, useEmojis } from "../lib/emoji";
 import { attachmentNames, isUploadedFile, isVideo } from "../lib/media";
-import { useServer } from "../lib/server";
+import { useServer, type ServerClient } from "../lib/server";
 import ImageLightbox from "./ImageLightbox";
 
 const Collapsed = createContext(false);
@@ -38,11 +45,58 @@ function FileAttachment({ href, label }: { href: string; label?: string }) {
   );
 }
 
+const giphyMediaHost = /^(media\d*|i)\.giphy\.com$/;
+
+function externalHost(server: ServerClient, src: string) {
+  const own = server.origin || window.location.origin;
+  try {
+    const url = new URL(server.mediaUrl(src), own);
+    const trusted = url.protocol === "https:" && giphyMediaHost.test(url.host);
+    return trusted || url.origin === new URL(own).origin ? null : url.host;
+  } catch {
+    return src;
+  }
+}
+
+function ExternalMedia({ src, alt, host }: { src: string; alt?: string; host: string }) {
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  if (loadedSrc === src) return <InlineMedia src={src} alt={alt} />;
+  return (
+    <button
+      type="button"
+      title={src}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setLoadedSrc(src);
+      }}
+      className="file-attachment"
+    >
+      <ImageDown className="size-3.5 shrink-0 text-muted" aria-hidden="true" />
+      <span className="min-w-0 truncate">
+        load {alt || (isVideo(src) ? "video" : "image")} from {host}
+      </span>
+    </button>
+  );
+}
+
+function InlineMedia({ src, alt }: { src: string; alt?: string }) {
+  const server = useServer();
+  if (!isVideo(src)) return <ImageLightbox src={src} alt={alt} />;
+  const resolved = server.mediaUrl(src);
+  return (
+    <video src={`${resolved}#t=0.1`} controls playsInline preload="metadata">
+      <a href={resolved}>{alt || "video"}</a>
+    </video>
+  );
+}
+
 function Media({ src, alt }: { src?: string; alt?: string }) {
   const server = useServer();
   const collapsed = useContext(Collapsed);
   if (!src) return alt ? <span>{alt}</span> : null;
-  if (src.endsWith("#emoji")) {
+  const host = externalHost(server, src);
+  if (host === null && src.endsWith("#emoji")) {
     return (
       <img
         src={server.mediaUrl(src.slice(0, -6))}
@@ -57,15 +111,8 @@ function Media({ src, alt }: { src?: string; alt?: string }) {
     return <FileAttachment href={src} label={alt} />;
   }
   if (collapsed) return null;
-  if (isVideo(src)) {
-    const resolved = server.mediaUrl(src);
-    return (
-      <video src={`${resolved}#t=0.1`} controls playsInline preload="metadata">
-        <a href={resolved}>{alt || "video"}</a>
-      </video>
-    );
-  }
-  return <ImageLightbox src={src} alt={alt} />;
+  if (host !== null) return <ExternalMedia src={src} alt={alt} host={host} />;
+  return <InlineMedia src={src} alt={alt} />;
 }
 
 const components = {
