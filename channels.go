@@ -452,6 +452,7 @@ func (s *Server) handleMessages(c *gin.Context) {
 		s.attachReactions(messages)
 		s.attachReplyRefs(messages)
 		s.attachThreadSummaries(messages)
+		s.backfillPreviews(messages)
 		c.JSON(http.StatusOK, gin.H{"messages": messages, "hasMore": false, "hasNewer": hasNewer})
 		return
 	}
@@ -468,6 +469,7 @@ func (s *Server) handleMessages(c *gin.Context) {
 	s.attachReactions(messages)
 	s.attachReplyRefs(messages)
 	s.attachThreadSummaries(messages)
+	s.backfillPreviews(messages)
 	c.JSON(http.StatusOK, gin.H{"messages": messages, "hasMore": hasMore})
 }
 
@@ -524,6 +526,7 @@ func (s *Server) handlePins(c *gin.Context) {
 	s.attachReactions(messages)
 	s.attachReplyRefs(messages)
 	s.attachThreadSummaries(messages)
+	s.backfillPreviews(messages)
 	c.JSON(http.StatusOK, messages)
 }
 
@@ -745,6 +748,7 @@ func (s *Server) handleSendMessage(c *gin.Context) {
 		return
 	}
 	s.notifyChannel(channelID, event{Type: "message", Message: &msg})
+	s.previews.claim(id)
 	go s.refreshPreview(id)
 	c.JSON(http.StatusOK, msg)
 }
