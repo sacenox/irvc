@@ -33,8 +33,8 @@ export const tokenLabels: Record<Token, string> = {
 };
 
 export const presets = [
-  { id: "nicotine", label: "80s nicotine" },
   { id: "tuxedo", label: "tuxedo" },
+  { id: "nicotine", label: "80s nicotine" },
   { id: "custom", label: "custom" },
 ] as const;
 
@@ -56,8 +56,8 @@ const key = "irvc.theme";
 
 export const defaultPrefs: ThemePrefs = {
   mode: "light",
-  preset: "nicotine",
-  base: "nicotine",
+  preset: "tuxedo",
+  base: "tuxedo",
   overrides: { light: {}, dark: {} },
   scheme: null,
   skittles: false,
@@ -76,13 +76,14 @@ export function loadPrefs(): ThemePrefs {
     raw = localStorage.getItem(key);
   }
   if (raw === "light" || raw === "dark") return { ...defaultPrefs, mode: raw };
-  if (presets.some((p) => p.id === raw)) return { ...defaultPrefs, preset: raw as PresetId };
+  if (presets.some((p) => p.id === raw))
+    return { ...defaultPrefs, mode: systemMode(), preset: raw as PresetId };
   if (!raw || typeof raw !== "object") return { ...defaultPrefs, mode: systemMode() };
   return parsePrefs(raw as Partial<ThemePrefs>);
 }
 
 export function parsePrefs(p: Partial<ThemePrefs>): ThemePrefs {
-  const mode: Mode = p.mode === "dark" ? "dark" : "light";
+  const mode: Mode = p.mode === "light" || p.mode === "dark" ? p.mode : systemMode();
   const overrides = { light: p.overrides?.light ?? {}, dark: p.overrides?.dark ?? {} };
   let preset: PresetId = presets.some((x) => x.id === p.preset)
     ? (p.preset as PresetId)

@@ -33,37 +33,37 @@
           if (ui[s.font]) root.setProperty("--ui-font", ui[s.font]);
           if (mono[s.monoFont]) root.setProperty("--mono-font", mono[s.monoFont]);
           var rawTheme = localStorage.getItem("irvc.theme");
-          var preset = "nicotine";
+          var preset = "tuxedo";
           var mode =
             window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
               ? "dark"
               : "light";
-          var tp = null;
-          if (rawTheme === "light" || rawTheme === "dark") {
-            mode = rawTheme;
-          } else if (rawTheme === "tuxedo") {
-            preset = "tuxedo";
-          } else if (rawTheme) {
-            try {
-              tp = JSON.parse(rawTheme);
-              if (tp && (tp.preset === "nicotine" || tp.preset === "tuxedo" || tp.preset === "custom")) {
-                preset = tp.preset;
-              }
-              if (tp && (tp.mode === "light" || tp.mode === "dark")) {
-                mode = tp.mode;
-              }
-            } catch (e) {}
+          var tp;
+          try {
+            tp = JSON.parse(rawTheme);
+          } catch (e) {
+            tp = rawTheme;
+          }
+          if (tp === "light" || tp === "dark") {
+            mode = tp;
+          } else if (tp === "nicotine" || tp === "tuxedo" || tp === "custom") {
+            preset = tp;
+          } else if (tp) {
+            if (tp.preset === "nicotine" || tp.preset === "tuxedo" || tp.preset === "custom") {
+              preset = tp.preset;
+            }
+            if (tp.mode === "light" || tp.mode === "dark") {
+              mode = tp.mode;
+            }
           }
           document.documentElement.classList.toggle("dark", mode === "dark");
           var palettes = {
             nicotine: { light: ["#f6efe2", "#4a3418"], dark: ["#0b0906", "#d8b98f"] },
             tuxedo: { light: ["#ffffff", "#141414"], dark: ["#000000", "#e8e8e8"] },
           };
-          var base = preset === "tuxedo" ? palettes.tuxedo[mode] : palettes.nicotine[mode];
-          var ov =
-            preset === "custom" && tp && tp.overrides && tp.overrides[mode]
-              ? tp.overrides[mode]
-              : null;
+          var name = preset === "custom" ? (tp && tp.base) || "tuxedo" : preset;
+          var base = name === "nicotine" ? palettes.nicotine[mode] : palettes.tuxedo[mode];
+          var ov = tp && tp.overrides && tp.overrides[mode];
           root.setProperty("--bg", (ov && typeof ov.bg === "string" && ov.bg) || base[0]);
           root.setProperty("--fg", (ov && typeof ov.fg === "string" && ov.fg) || base[1]);
         } catch (e) {}

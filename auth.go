@@ -149,19 +149,26 @@ func (s *Server) bearerSessionID(header string) (string, bool) {
 	return s.verifyToken(signed)
 }
 
+func (s *Server) requestSession(c *gin.Context) (string, bool) {
+	if auth := c.GetHeader("Authorization"); auth != "" {
+		return s.bearerSessionID(auth)
+	}
+	cookie, err := c.Cookie(cookieName)
+	if err != nil {
+		return "", false
+	}
+	return s.verifyToken(cookie)
+}
+
 func (s *Server) currentUser(c *gin.Context) (User, bool) {
 	if auth := c.GetHeader("Authorization"); auth != "" {
 		return s.bearerUser(auth)
 	}
-	cookie, err := c.Cookie(cookieName)
-	if err != nil {
-		return User{}, false
-	}
-	token, ok := s.verifyToken(cookie)
+	id, ok := s.requestSession(c)
 	if !ok {
 		return User{}, false
 	}
-	return s.sessionUser(token)
+	return s.sessionUser(id)
 }
 
 func (s *Server) requireAuth(c *gin.Context) {
@@ -238,19 +245,16 @@ func (s *Server) finishAuth(c *gin.Context, u User, broadcastPresence bool) {
 }
 
 func (s *Server) handleLogout(c *gin.Context) {
-	if auth := c.GetHeader("Authorization"); auth != "" {
-		if id, ok := s.bearerSessionID(auth); ok {
-			s.db.Exec(`DELETE FROM sessions WHERE id = ?`, id)
+	if id, ok := s.requestSession(c); ok {
+		if _, err := s.db.Exec(`DELETE FROM sessions WHERE id = ?`, id); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+			return
 		}
-		c.Status(http.StatusNoContent)
-		return
+		s.hub.disconnect(func(cl *client) bool { return cl.sessionID == id })
 	}
-	if cookie, err := c.Cookie(cookieName); err == nil {
-		if token, ok := s.verifyToken(cookie); ok {
-			s.db.Exec(`DELETE FROM sessions WHERE id = ?`, token)
-		}
+	if c.GetHeader("Authorization") == "" {
+		http.SetCookie(c.Writer, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1})
 	}
-	http.SetCookie(c.Writer, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1})
 	c.Status(http.StatusNoContent)
 }
 
@@ -351,6 +355,7 @@ func (s *Server) handleClaim(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid username or password too short"})
 		return
 	}
+	passHash := hashPassword(req.Password)
 	tx, err := s.db.Begin()
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
@@ -365,13 +370,24 @@ func (s *Server) handleClaim(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid or expired invite"})
 		return
 	}
+	var taken bool
+	if err := tx.QueryRow(
+		`SELECT EXISTS(SELECT 1 FROM users WHERE username = ? COLLATE NOCASE)`, req.Username,
+	).Scan(&taken); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+		return
+	}
+	if taken {
+		c.JSON(http.StatusConflict, gin.H{"error": "username taken"})
+		return
+	}
 	now := time.Now().Unix()
 	res, err := tx.Exec(
 		`INSERT INTO users (username, pass_hash, created_at, last_login_at, inactive) VALUES (?, ?, ?, ?, 0)`,
-		req.Username, hashPassword(req.Password), now, now,
+		req.Username, passHash, now, now,
 	)
 	if err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": "username taken"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
 	}
 	userID, _ := res.LastInsertId()

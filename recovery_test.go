@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -69,6 +70,17 @@ func recoveryTestServer(t *testing.T, withEmail bool) (*Server, *gin.Engine, *[]
 	r := gin.New()
 	s.mountAPI(r)
 	return s, r, &sent, &mu
+}
+
+func waitFor(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for !done() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 func loginCookie(t *testing.T, r *gin.Engine, username, password string) *http.Cookie {
@@ -345,6 +357,12 @@ func TestEmailRecoveryFlow(t *testing.T) {
 		t.Fatalf("cooldown recovery request: %d %s", w.Code, w.Body.String())
 	}
 
+	waitFor(t, "recovery email", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(*sent) > 0
+	})
+	time.Sleep(50 * time.Millisecond)
 	mu.Lock()
 	if len(*sent) != 1 {
 		t.Fatalf("expected exactly 1 email sent (cooldown enforced), got %d", len(*sent))
@@ -412,8 +430,8 @@ func TestEmailRecoveryFlow(t *testing.T) {
 	w = httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	var st recoverySettingsResponse
-	if err := json.Unmarshal(w.Body.Bytes(), &st); err != nil || !st.HasRecoveryCode || st.Email != "ana@example.com" {
-		t.Fatalf("expected static recovery code and email to remain after email recovery: %s", w.Body.String())
+	if err := json.Unmarshal(w.Body.Bytes(), &st); err != nil || st.HasRecoveryCode || st.Email != "ana@example.com" {
+		t.Fatalf("email recovery must drop the recovery code and keep the email: %s", w.Body.String())
 	}
 
 	req = httptest.NewRequest("PUT", "/api/v1/me/recovery/email", strings.NewReader(`{"email":"","password":"emailreset99"}`))
@@ -487,7 +505,9 @@ func TestEmailRecoveryExpiryBotsAndRateLimit(t *testing.T) {
 
 func TestEmailRecoverySendFailureCleansUpToken(t *testing.T) {
 	s, r, _, _ := recoveryTestServer(t, true)
+	var attempts atomic.Int32
 	failSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer attempts.Add(1)
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = w.Write([]byte(`{"message":"upstream down"}`))
 	}))
@@ -499,12 +519,12 @@ func TestEmailRecoverySendFailureCleansUpToken(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
-	if w.Code != http.StatusBadGateway {
-		t.Fatalf("expected 502 on resend failure, got %d %s", w.Code, w.Body.String())
+	if w.Code != http.StatusOK || w.Body.String() != `{"sent":true}` {
+		t.Fatalf("a failed send must look like an unknown account, got %d %s", w.Code, w.Body.String())
 	}
-	var n int
-	s.db.QueryRow(`SELECT COUNT(*) FROM recovery_tokens WHERE user_id = 1`).Scan(&n)
-	if n != 0 {
-		t.Fatalf("expected pending token to be deleted on send failure, got %d", n)
-	}
+	waitFor(t, "unsent token to be deleted", func() bool {
+		var n int
+		s.db.QueryRow(`SELECT COUNT(*) FROM recovery_tokens WHERE user_id = 1`).Scan(&n)
+		return attempts.Load() == 1 && n == 0
+	})
 }

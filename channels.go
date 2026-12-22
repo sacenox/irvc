@@ -322,6 +322,11 @@ func (s *Server) handleDeleteChannel(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "channel is not empty"})
 		return
 	}
+	media, err := linkedMedia(s.db, `channel_id = ?`, channelID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+		return
+	}
 	if _, err := s.db.Exec(`DELETE FROM messages WHERE channel_id = ?`, channelID); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
@@ -330,6 +335,7 @@ func (s *Server) handleDeleteChannel(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
 	}
+	s.removeOrphanedMedia(media)
 	s.hub.broadcast(event{Type: "channel_delete", ChannelID: channelID})
 	c.Status(http.StatusNoContent)
 }
@@ -911,6 +917,11 @@ func (s *Server) handleDeleteMessage(c *gin.Context) {
 		return
 	}
 	defer tx.Rollback()
+	media, err := linkedMedia(tx, `id = ?1 OR thread_root_id = ?1`, msgID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+		return
+	}
 	if _, err := tx.Exec(`DELETE FROM messages WHERE thread_root_id = ?`, msgID); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
@@ -932,6 +943,7 @@ func (s *Server) handleDeleteMessage(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
 	}
+	s.removeOrphanedMedia(media)
 	s.notifyChannel(m.ChannelID, event{Type: "message_delete", Message: &m})
 	s.hub.sendTo(event{Type: "mentions"}, mentioned...)
 	c.Status(http.StatusNoContent)

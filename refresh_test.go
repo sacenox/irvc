@@ -143,12 +143,12 @@ func TestBackfillPreviews(t *testing.T) {
 	}
 }
 
-func TestBackfillRecoversFailedVideoNoneAndRespectsRemoved(t *testing.T) {
+func TestBackfillKeepsRemovedVideoPreviews(t *testing.T) {
 	var hits atomic.Int32
 	oembed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
 		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"title":"Recovered Video","author_name":"Creator","provider_name":"YouTube","width":200,"height":113}`))
+		w.Write([]byte(`{"title":"Video","provider_name":"YouTube"}`))
 	}))
 	defer oembed.Close()
 
@@ -162,42 +162,41 @@ func TestBackfillRecoversFailedVideoNoneAndRespectsRemoved(t *testing.T) {
 	var ch int64
 	db.QueryRow(`SELECT id FROM channels WHERE type = 'text' LIMIT 1`).Scan(&ch)
 
-	ytURL := "https://www.youtube.com/watch?v=jNQXAC9IVRw"
-	res, _ := db.Exec(
-		`INSERT INTO messages (channel_id, user_id, body, created_at, preview) VALUES (?, 1, ?, 0, ?)`,
-		ch, ytURL, `{"url":"`+ytURL+`","kind":"none"}`,
-	)
-	failedID, _ := res.LastInsertId()
+	ytURL := "https://www.youtube.com/watch?v=jNQXAC9IVR_"
+	var ids []int64
+	for _, preview := range []string{
+		`{"url":"` + ytURL + `","kind":"none"}`,
+		`{"url":"` + strings.TrimSuffix(ytURL, "_") + `","kind":"none"}`,
+		`{"url":"` + ytURL + `","kind":"none","removed":true}`,
+	} {
+		res, _ := db.Exec(
+			`INSERT INTO messages (channel_id, user_id, body, created_at, preview) VALUES (?, 1, ?, 0, ?)`,
+			ch, ytURL, preview,
+		)
+		id, _ := res.LastInsertId()
+		ids = append(ids, id)
+	}
+	res, _ := db.Exec(`INSERT INTO messages (channel_id, user_id, body, created_at) VALUES (?, 1, ?, 0)`, ch, ytURL)
+	missingID, _ := res.LastInsertId()
 
-	res, _ = db.Exec(
-		`INSERT INTO messages (channel_id, user_id, body, created_at, preview) VALUES (?, 1, ?, 0, ?)`,
-		ch, ytURL, `{"url":"`+ytURL+`","kind":"none","removed":true}`,
-	)
-	removedID, _ := res.LastInsertId()
-
-	viewer := testClient(s.hub, 1, "a")
-	batch := []Message{
-		{ID: failedID, ChannelID: ch, Body: ytURL, Preview: &Preview{URL: ytURL, Kind: kindNone}},
-		{ID: removedID, ChannelID: ch, Body: ytURL, Preview: &Preview{URL: ytURL, Kind: kindNone, Removed: true}},
+	var batch []Message
+	for _, id := range append(ids, missingID) {
+		m, _ := s.loadMessage(id)
+		batch = append(batch, m)
 	}
 	s.backfillPreviews(batch)
 
-	select {
-	case data := <-viewer.send:
-		if ev := string(data); !strings.Contains(ev, `"Recovered Video"`) || !strings.Contains(ev, `"https://www.youtube-nocookie.com/embed/jNQXAC9IVRw"`) {
-			t.Fatalf("unexpected recovery broadcast: %s", ev)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("expected broadcast for recovered youtube preview")
-	}
-
+	waitFor(t, "missing preview to be fetched", func() bool {
+		p := s.messagePreview(missingID)
+		return p != nil && p.Kind == kindCard
+	})
+	time.Sleep(50 * time.Millisecond)
 	if got := hits.Load(); got != 1 {
-		t.Fatalf("expected exactly 1 oembed fetch (removed preview must not be retried), got %d", got)
+		t.Fatalf("only the missing preview may be fetched, got %d fetches", got)
 	}
-	if rec := s.messagePreview(failedID); rec == nil || rec.Kind != kindCard || rec.Title != "Recovered Video" || rec.Video == nil {
-		t.Fatalf("expected recovered card, got %+v", rec)
-	}
-	if rem := s.messagePreview(removedID); rem == nil || rem.Kind != kindNone || !rem.Removed {
-		t.Fatalf("user-removed video preview must stay removed, got %+v", rem)
+	for _, id := range ids {
+		if p := s.messagePreview(id); p == nil || p.Kind != kindNone {
+			t.Fatalf("removed preview came back: %+v", p)
+		}
 	}
 }

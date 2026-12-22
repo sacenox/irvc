@@ -33,6 +33,15 @@ func createBotToken(db *sql.DB, username string) (string, error) {
 	var passHash string
 	err = tx.QueryRow(`SELECT id, pass_hash FROM users WHERE username = ?`, username).Scan(&userID, &passHash)
 	if errors.Is(err, sql.ErrNoRows) {
+		var taken bool
+		if err := tx.QueryRow(
+			`SELECT EXISTS(SELECT 1 FROM users WHERE username = ? COLLATE NOCASE)`, username,
+		).Scan(&taken); err != nil {
+			return "", fmt.Errorf("lookup user %q: %w", username, err)
+		}
+		if taken {
+			return "", fmt.Errorf("username %q is taken with different capitalization", username)
+		}
 		res, err := tx.Exec(
 			`INSERT INTO users (username, pass_hash, created_at, last_login_at, inactive) VALUES (?, '', ?, ?, 0)`,
 			username, now, now,
