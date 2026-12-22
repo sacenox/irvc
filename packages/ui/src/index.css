@@ -30,22 +30,22 @@
 }
 
 :root {
-  --bg: #f6efe2;
-  --fg: #4a3418;
+  --bg: #ffffff;
+  --fg: #141414;
   --scrim: rgb(0 0 0 / 0.5);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0b0906;
-    --fg: #d8b98f;
+    --bg: #000000;
+    --fg: #e8e8e8;
     --scrim: rgb(0 0 0 / 0.65);
   }
 }
 
 .dark {
-  --bg: #0b0906;
-  --fg: #d8b98f;
+  --bg: #000000;
+  --fg: #e8e8e8;
   --scrim: rgb(0 0 0 / 0.65);
 }
 
