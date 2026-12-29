@@ -2206,9 +2206,36 @@ def run_suite(browser, base_url, world, out_dir, runner):
         )
         browser.eval_json(
             """
+            const form = document.querySelector('input[aria-label="status message"]').closest('form');
+            const pickerBtn = form.querySelector('button[aria-label="emoji picker"]');
+            if (!pickerBtn) throw new Error('status emoji picker button not found');
+            pickerBtn.click();
+            return true;
+            """
+        )
+        browser.wait_for(
+            'return !!document.querySelector(\'button[aria-label=":partyblob:"]\');',
+            label="status emoji picker open",
+        )
+        browser.eval_json(
+            """
+            document.querySelector('button[aria-label=":partyblob:"]').click();
+            return true;
+            """
+        )
+        browser.wait_for(
+            """
+            const input = document.querySelector('input[aria-label="status message"]');
+            const img = input?.closest('form')?.querySelector('img.emoji-inline');
+            return !!input && input.value.includes(':partyblob:') && !!img && img.complete && img.naturalWidth > 0;
+            """,
+            label="custom emoji inserted into status editor with live preview",
+        )
+        browser.eval_json(
+            """
             const input = document.querySelector('input[aria-label="status message"]');
             const d = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
-            d.set.call(input, 'shipping topics and statuses');
+            d.set.call(input, ':partyblob: shipping :rocket: topics and statuses');
             input.dispatchEvent(new Event('input', { bubbles: true }));
             input.closest('form').querySelector('button[type="submit"]').click();
             return true;
@@ -2217,10 +2244,12 @@ def run_suite(browser, base_url, world, out_dir, runner):
         browser.wait_for(
             """
             const selfBtn = document.querySelector('button[aria-label="set status"]');
+            const selfImg = selfBtn?.querySelector('img.emoji-inline');
             const rosterText = document.querySelector('aside')?.innerText || '';
-            return !!selfBtn && selfBtn.textContent.includes('shipping topics and statuses') && rosterText.includes('shipping topics and statuses');
+            const rosterImgs = [...(document.querySelector('aside')?.querySelectorAll('img.emoji-inline') || [])];
+            return !!selfBtn && !!selfImg && selfImg.complete && selfImg.naturalWidth > 0 && selfBtn.textContent.includes('shipping 🚀 topics and statuses') && rosterText.includes('shipping 🚀 topics and statuses') && rosterImgs.length >= 2;
             """,
-            label="user status rendered in sidebar footer and People roster",
+            label="user emoji status rendered in sidebar footer and People roster",
         )
         ov_desktop = assert_no_horizontal_overflow(browser, "desktop topic and status")
         shot("19-desktop-topic-status.png")
@@ -2230,14 +2259,15 @@ def run_suite(browser, base_url, world, out_dir, runner):
             """
             const topicBtn = document.querySelector('button[aria-label="edit channel topic"]');
             const selfBtn = document.querySelector('button[aria-label="set status"]');
-            return !!topicBtn && topicBtn.textContent.includes('staging release coordination') && !!selfBtn && selfBtn.textContent.includes('shipping topics and statuses');
+            const selfImg = selfBtn?.querySelector('img.emoji-inline');
+            return !!topicBtn && topicBtn.textContent.includes('staging release coordination') && !!selfBtn && !!selfImg && selfImg.complete && selfImg.naturalWidth > 0 && selfBtn.textContent.includes('shipping 🚀 topics and statuses');
             """,
             timeout=10.0,
-            label="topic and status persisted across reload",
+            label="topic and emoji status persisted across reload",
         )
 
         long_topic = "release-window " + ("x" * 241)
-        long_status = "on-call " + ("y" * 112)
+        long_status = ":shipit: on-call " + ("y" * 103)
         world["bob"].request("PATCH", f"/api/channels/{world['channel_id']}/topic", {"topic": long_topic})
         world["bob"].request("PATCH", "/api/me/status", {"status": long_status})
         browser.wait_for(
@@ -2277,10 +2307,11 @@ def run_suite(browser, base_url, world, out_dir, runner):
         browser.wait_for(
             """
             const hdr = document.querySelector('main header');
-            return !!hdr && hdr.textContent.includes('bob') && hdr.textContent.includes('on-call yyy');
+            const img = hdr?.querySelector('img.emoji-inline');
+            return !!hdr && !!img && img.complete && img.naturalWidth > 0 && hdr.textContent.includes('bob') && hdr.textContent.includes('on-call yyy');
             """,
             timeout=8.0,
-            label="DM header displays peer status",
+            label="DM header displays peer emoji status",
         )
         ov_dm = assert_no_horizontal_overflow(browser, "desktop DM header with 120-char peer status")
 

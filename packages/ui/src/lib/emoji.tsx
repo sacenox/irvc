@@ -1,4 +1,5 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, type ReactNode } from "react";
+import { useServer } from "./server";
 import type { CustomEmoji } from "./types";
 
 export type EmojiCategory =
@@ -266,6 +267,71 @@ export function searchEmojis(
 
 const codeSpanRe = /(```[\s\S]*?```|`[^`\n]+`)/g;
 const shortcodeRe = /:([a-z0-9_+-]{1,32}):/gi;
+
+export function emojiToken(item: EmojiItem): string {
+  return item.kind === "custom" ? `:${item.name}:` : item.char;
+}
+
+export function formatEmojiPlain(text: string): string {
+  if (!text.includes(":")) return text;
+  return text.replace(shortcodeRe, (full, rawName: string) => {
+    return standardEmojiMap.get(rawName.toLowerCase()) ?? full;
+  });
+}
+
+export function hasEmojiShortcode(
+  text: string,
+  customByName: Map<string, CustomEmoji>,
+  showCustom: boolean,
+): boolean {
+  if (!text.includes(":")) return false;
+  for (const match of text.matchAll(shortcodeRe)) {
+    const name = match[1].toLowerCase();
+    if (showCustom && customByName.has(name)) return true;
+    if (standardEmojiMap.has(name)) return true;
+  }
+  return false;
+}
+
+export function EmojiText({ text }: { text: string }) {
+  const server = useServer();
+  const { byName, showCustom } = useEmojis();
+  if (!text.includes(":")) return <>{text}</>;
+  const nodes: ReactNode[] = [];
+  let last = 0;
+  for (const match of text.matchAll(shortcodeRe)) {
+    const start = match.index ?? 0;
+    const full = match[0];
+    const name = match[1].toLowerCase();
+    let replacement: ReactNode | null = null;
+    if (showCustom) {
+      const custom = byName.get(name);
+      if (custom) {
+        replacement = (
+          <img
+            key={start}
+            src={server.mediaUrl(custom.url)}
+            alt={`:${custom.name}:`}
+            title={`:${custom.name}:`}
+            loading="lazy"
+            className="emoji-inline"
+          />
+        );
+      }
+    }
+    if (replacement === null) {
+      const uni = standardEmojiMap.get(name);
+      if (uni) replacement = uni;
+    }
+    if (replacement === null) continue;
+    if (start > last) nodes.push(text.slice(last, start));
+    nodes.push(replacement);
+    last = start + full.length;
+  }
+  if (last === 0) return <>{text}</>;
+  if (last < text.length) nodes.push(text.slice(last));
+  return <>{nodes}</>;
+}
 
 export function replaceShortcodes(
   text: string,

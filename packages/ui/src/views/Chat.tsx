@@ -42,7 +42,7 @@ import {
 } from "../ui";
 import { firstChannel, isChat } from "../lib/channels";
 import { createDrafts } from "../lib/drafts";
-import { EmojiContext } from "../lib/emoji";
+import { EmojiContext, EmojiText, formatEmojiPlain } from "../lib/emoji";
 import { setFaviconBadge } from "../lib/favicon";
 import { groupMentions, mentionMuted, useMentions } from "../lib/mentions";
 import { useAppSettings, useAppTheme } from "../lib/prefs";
@@ -1578,8 +1578,11 @@ export default function Chat({
                 {dmPeer?.status && (
                   <>
                     <span className="h-3.5 w-px shrink-0 bg-line" aria-hidden="true" />
-                    <span className="min-w-0 truncate text-xs text-muted" title={dmPeer.status}>
-                      {dmPeer.status}
+                    <span
+                      className="min-w-0 truncate text-xs text-muted"
+                      title={formatEmojiPlain(dmPeer.status)}
+                    >
+                      <EmojiText text={dmPeer.status} />
                     </span>
                   </>
                 )}
