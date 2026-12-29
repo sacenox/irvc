@@ -444,7 +444,7 @@
   .md video {
     @apply my-1 max-h-80 max-w-full rounded-md border border-line;
   }
-  .md img.emoji-inline {
+  img.emoji-inline {
     display: inline-block;
     height: 1.25em;
     width: auto;

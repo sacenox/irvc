@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AtSign,
   Bell,
@@ -13,6 +13,7 @@ import {
   Search,
   Settings as SettingsIcon,
   SlidersHorizontal,
+  Smile,
   Trash2,
   UserPlus,
   Users,
@@ -20,6 +21,16 @@ import {
 } from "lucide-react";
 import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
+import {
+  TriggerMenu,
+  TriggerMenuContent,
+  TriggerMenuInput,
+  TriggerMenuItem,
+  TriggerMenuList,
+  TriggerMenuStatus,
+  createTriggerMenuController,
+  type TriggerDefinition,
+} from "@ui-sdk/react/trigger-menu";
 import { cn } from "cn";
 import {
   Button,
@@ -38,11 +49,21 @@ import {
   VoiceMarks,
 } from "../ui";
 import { byName } from "../lib/channels";
+import {
+  EmojiText,
+  emojiToken,
+  formatEmojiPlain,
+  hasEmojiShortcode,
+  searchEmojis,
+  useEmojis,
+  type EmojiItem,
+} from "../lib/emoji";
 import { groupMentions } from "../lib/mentions";
 import { useServer, useServerActive } from "../lib/server";
 import { toast, toastInfo } from "../lib/toast";
 import type { Channel, GroupMention, UserSummary, VoiceOccupant } from "../lib/types";
 import type { Voice } from "../lib/voice";
+import EmojiPicker from "./EmojiPicker";
 import VoiceBar from "./VoiceBar";
 import { userColor } from "../lib/scheme";
 
@@ -511,8 +532,11 @@ function UserList({
                 {u.username}
               </span>
               {u.status && (
-                <span className="block truncate text-xs text-faint" title={u.status}>
-                  {u.status}
+                <span
+                  className="block truncate text-xs text-faint"
+                  title={formatEmojiPlain(u.status)}
+                >
+                  <EmojiText text={u.status} />
                 </span>
               )}
             </span>
@@ -696,6 +720,9 @@ function MuteItems({
   ));
 }
 
+const maxStatusRunes = 120;
+const maxStatusEmojiSuggestions = 8;
+
 function StatusEditor({
   username,
   status,
@@ -705,19 +732,71 @@ function StatusEditor({
   status: string;
   onSave: (next: string) => Promise<void>;
 }) {
+  const server = useServer();
   const active = useServerActive();
+  const { custom, byName: customByName, showCustom, autocomplete } = useEmojis();
   const [open, setOpen] = useState(false);
+  const [showPicker, setShowPicker] = useState(false);
   const [draft, setDraft] = useState(status);
   const [saving, setSaving] = useState(false);
+  const [triggerMenu] = useState(() => createTriggerMenuController());
+  const [popoverEl, setPopoverEl] = useState<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (!active) setOpen(false);
-  }, [active]);
+    if (!active) {
+      setOpen(false);
+      setShowPicker(false);
+      triggerMenu.close();
+    }
+  }, [active, triggerMenu]);
+
+  const triggers = useMemo<TriggerDefinition<string>[]>(
+    () =>
+      autocomplete
+        ? [
+            {
+              char: ":",
+              pattern: /[a-z0-9_+-]/i,
+              maxLength: 32,
+              filter: false,
+              insert: (item) => `${item.value} `,
+            },
+          ]
+        : [],
+    [autocomplete],
+  );
+
+  const normalized = draft.trim().replace(/\s+/g, " ");
+  const runeCount = Array.from(normalized).length;
+  const overLimit = runeCount > maxStatusRunes;
+  const showPreview = hasEmojiShortcode(normalized, customByName, showCustom);
+
+  function insertEmoji(item: EmojiItem) {
+    const token = `${emojiToken(item)} `;
+    const el = inputRef.current;
+    if (!el) {
+      setDraft((d) => d + token);
+      return;
+    }
+    const start = el.selectionStart ?? draft.length;
+    const end = el.selectionEnd ?? draft.length;
+    setDraft((d) => d.slice(0, start) + token + d.slice(end));
+    const pos = start + token.length;
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(pos, pos);
+    });
+  }
 
   async function submit(next: string) {
+    const nextNormalized = next.trim().replace(/\s+/g, " ");
+    if (Array.from(nextNormalized).length > maxStatusRunes) return;
     setSaving(true);
     try {
       await onSave(next);
+      setShowPicker(false);
+      triggerMenu.close();
       setOpen(false);
     } finally {
       setSaving(false);
@@ -729,7 +808,12 @@ function StatusEditor({
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
-        if (next) setDraft(status);
+        if (next) {
+          setDraft(status);
+        } else {
+          setShowPicker(false);
+          triggerMenu.close();
+        }
       }}
     >
       <PopoverTrigger
@@ -737,45 +821,131 @@ function StatusEditor({
           <button
             type="button"
             aria-label="set status"
-            title={status ? `${username}: ${status}` : "set status"}
+            title={status ? `${username}: ${formatEmojiPlain(status)}` : "set status"}
             className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-raised"
           >
             <Dot on />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm text-fg">{username}</span>
               <span className={cn("block truncate text-xs", status ? "text-muted" : "text-faint")}>
-                {status || "set status"}
+                {status ? <EmojiText text={status} /> : "set status"}
               </span>
             </span>
           </button>
         }
       />
       <PopoverContent
+        ref={setPopoverEl}
         side="top"
         align="start"
         sideOffset={6}
         aria-label="status message"
-        className="w-64 p-2.5"
+        className="w-72 max-w-[calc(100vw-1rem)] p-2.5"
       >
         <form
           className="space-y-2"
           onSubmit={(e) => {
             e.preventDefault();
+            if (triggerMenu.isOpen() || overLimit) return;
             void submit(draft);
           }}
         >
           <div className="flex items-center justify-between text-xs text-faint">
             <span>status</span>
-            <span className="font-mono tabular-nums">{draft.trim().length}/120</span>
+            <span className={cn("font-mono tabular-nums", overLimit && "text-danger")}>
+              {runeCount}/{maxStatusRunes}
+            </span>
           </div>
-          <TextInput
-            autoFocus
-            maxLength={120}
-            value={draft}
-            placeholder="what are you up to?"
-            aria-label="status message"
-            onValueChange={setDraft}
-          />
+          <TriggerMenu controller={triggerMenu} triggers={triggers} autoHighlight loop>
+            <div className="flex items-center gap-1.5">
+              <TriggerMenuInput
+                render={
+                  <TextInput
+                    ref={inputRef}
+                    autoFocus
+                    value={draft}
+                    placeholder="what are you up to?"
+                    aria-label="status message"
+                    onChange={(e) => setDraft(e.target.value)}
+                    className="min-w-0 flex-1"
+                  />
+                }
+              />
+              <Popover open={showPicker} onOpenChange={setShowPicker}>
+                <PopoverTrigger
+                  render={
+                    <IconButton label="emoji picker" size="sm" className="shrink-0">
+                      <Smile />
+                    </IconButton>
+                  }
+                />
+                <PopoverContent
+                  anchor={popoverEl}
+                  side="top"
+                  align="start"
+                  sideOffset={8}
+                  finalFocus={() => inputRef.current}
+                  aria-label="emoji picker"
+                  className="p-0"
+                >
+                  <EmojiPicker
+                    onPick={(item) => {
+                      insertEmoji(item);
+                      setShowPicker(false);
+                    }}
+                    onClose={() => setShowPicker(false)}
+                  />
+                </PopoverContent>
+              </Popover>
+            </div>
+            <div className="sr-only">
+              <TriggerMenuStatus />
+            </div>
+            <TriggerMenuContent
+              side="top"
+              align="start"
+              sideOffset={6}
+              collisionPadding={8}
+              className="menu w-64"
+            >
+              <TriggerMenuList>
+                {(state) =>
+                  state.trigger === ":" && state.query.trim()
+                    ? searchEmojis(state.query, custom, showCustom, maxStatusEmojiSuggestions).map(
+                        (emoji) => (
+                          <TriggerMenuItem
+                            key={`${emoji.kind}:${emoji.name}`}
+                            value={emojiToken(emoji)}
+                            label={emoji.name}
+                            className="menu-item"
+                          >
+                            {emoji.kind === "custom" ? (
+                              <span className="inline-flex size-5 shrink-0 items-center justify-center">
+                                <img
+                                  src={server.mediaUrl(emoji.url)}
+                                  alt={`:${emoji.name}:`}
+                                  className="size-4 object-contain"
+                                />
+                              </span>
+                            ) : (
+                              <span className="inline-flex size-5 shrink-0 items-center justify-center text-base leading-none">
+                                {emoji.char}
+                              </span>
+                            )}
+                            <span className="truncate font-mono text-xs">:{emoji.name}:</span>
+                          </TriggerMenuItem>
+                        ),
+                      )
+                    : null
+                }
+              </TriggerMenuList>
+            </TriggerMenuContent>
+          </TriggerMenu>
+          {showPreview && (
+            <div className="truncate rounded bg-surface px-2 py-1 text-xs text-muted">
+              <EmojiText text={normalized} />
+            </div>
+          )}
           <div className="flex items-center justify-end gap-1.5">
             {status && (
               <Button
@@ -788,7 +958,7 @@ function StatusEditor({
                 clear
               </Button>
             )}
-            <Button type="submit" variant="primary" size="sm" disabled={saving}>
+            <Button type="submit" variant="primary" size="sm" disabled={saving || overLimit}>
               save
             </Button>
           </div>

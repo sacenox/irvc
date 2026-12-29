@@ -149,6 +149,38 @@ func TestUserStatus(t *testing.T) {
 		t.Fatalf("status missing in GET /users: %s", w.Body)
 	}
 
+	w = s.request(r, "ana", "PATCH", "/api/me/status", `{"status":"🚀 shipping :partyblob:"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("set emoji status: %d %s", w.Code, w.Body)
+	}
+	var emojiUser User
+	if err := json.Unmarshal(w.Body.Bytes(), &emojiUser); err != nil || emojiUser.Status != "🚀 shipping :partyblob:" {
+		t.Fatalf("unexpected emoji status response: %s", w.Body)
+	}
+	if err := json.Unmarshal(<-c.send, &ev); err != nil || ev.Type != "presence" {
+		t.Fatalf("expected presence WS broadcast for emoji status, got %+v", ev)
+	}
+	foundEmoji := false
+	for _, ru := range ev.Roster {
+		if ru.Username == "ana" && ru.Status == "🚀 shipping :partyblob:" {
+			foundEmoji = true
+		}
+	}
+	if !foundEmoji {
+		t.Fatalf("emoji status missing from presence roster: %+v", ev.Roster)
+	}
+
+	maxEmojis := strings.Repeat("🚀", maxStatusRunes)
+	if w := s.request(r, "ana", "PATCH", "/api/me/status", fmt.Sprintf(`{"status":%q}`, maxEmojis)); w.Code != http.StatusOK {
+		t.Fatalf("expected 200 on %d emoji runes, got %d %s", maxStatusRunes, w.Code, w.Body)
+	}
+	<-c.send
+
+	tooManyEmojis := strings.Repeat("🚀", maxStatusRunes+1)
+	if w := s.request(r, "ana", "PATCH", "/api/me/status", fmt.Sprintf(`{"status":%q}`, tooManyEmojis)); w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on %d emoji runes, got %d", maxStatusRunes+1, w.Code)
+	}
+
 	w = s.request(r, "ana", "PATCH", "/api/me/status", `{"status":""}`)
 	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), `"status"`) {
 		t.Fatalf("clear status failed: %d %s", w.Code, w.Body)
