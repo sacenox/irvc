@@ -1433,11 +1433,16 @@ def run_suite(browser, base_url, world, out_dir, runner):
         heights = {}
         def measure_picker():
             return browser.eval_json(
-                'return document.querySelector(\'[aria-label="emoji picker"]\').getBoundingClientRect().height;'
+                'return document.querySelector(\'[role="dialog"][aria-label="emoji picker"]\').getBoundingClientRect().height;'
             )
 
+        dialog_count = browser.eval_json('return document.querySelectorAll(\'[role="dialog"]\').length;')
+        assert dialog_count == 1, f"expected single morphed popover dialog, got {dialog_count}"
+        has_back = browser.eval_json('return !!document.querySelector(\'button[aria-label="back to message actions"]\');')
+        assert has_back, "morphed message actions emoji picker missing back button"
+
         heights["all"] = measure_picker()
-        shot("03-desktop-stacked-overlays.png")
+        shot("03-desktop-morphed-actions-picker.png")
         for cat in ("custom", "faces"):
             browser.eval_json(
                 f"""
@@ -1521,39 +1526,60 @@ def run_suite(browser, base_url, world, out_dir, runner):
             'return !document.querySelector(\'button[aria-label="close image preview"]\') && !!document.querySelector(\'aside[aria-label="thread"]\');'
         ), "ThreadPane closed on lightbox Dialog Escape"
 
-        browser.eval_json(
+        ta_base = browser.eval_json(
             """
             const ta = document.querySelector('aside[aria-label="thread"] textarea');
             ta.focus();
-            return true;
+            const r = ta.getBoundingClientRect();
+            return { top: r.top, bottom: r.bottom };
             """
         )
-        browser.run("keyboard", "type", ":s")
+        browser.run("keyboard", "type", ":sm")
         browser.wait_for(
-            'return document.querySelectorAll(\'[role="listbox"] [role="option"]\').length > 0;',
-            label="trigger menu open",
+            'return document.querySelectorAll(\'aside[aria-label="thread"] form [role="listbox"] [role="option"]\').length > 0;',
+            label="docked autocomplete strip open",
         )
-        tm_count = browser.eval_json(
-            'return document.querySelectorAll(\'[role="listbox"] [role="option"]\').length;'
+        tm_info = browser.eval_json(
+            """
+            const aside = document.querySelector('aside[aria-label="thread"]');
+            const ta = aside.querySelector('textarea');
+            const tr = ta.getBoundingClientRect();
+            const lb = aside.querySelector('form [role="listbox"]');
+            const opts = lb ? lb.querySelectorAll('[role="option"]').length : 0;
+            return { count: opts, pos: lb ? getComputedStyle(lb).position : '', top: tr.top, bottom: tr.bottom };
+            """
         )
-        assert 1 <= tm_count <= 8, f"expected 1..8 TriggerMenu options, got {tm_count}"
+        tm_count = tm_info["count"]
+        assert 1 <= tm_count <= 64, f"expected 1..64 docked autocomplete options, got {tm_info}"
+        assert tm_info["pos"] != "fixed", f"expected docked strip not fixed overlay: {tm_info}"
+        assert abs(tm_info["top"] - ta_base["top"]) <= 0.5 and abs(tm_info["bottom"] - ta_base["bottom"]) <= 0.5, (
+            f"thread composer textarea moved when docked strip opened: base={ta_base} cur={tm_info}"
+        )
         for _ in range(tm_count + 1):
             browser.run("press", "ArrowDown")
         time.sleep(0.08)
         highlighted = browser.eval_json(
             """
-            const opts = [...document.querySelectorAll('[role="listbox"] [role="option"]')];
+            const lb = document.querySelector('aside[aria-label="thread"] form [role="listbox"]');
+            const lr = lb.getBoundingClientRect();
+            const opts = [...lb.querySelectorAll('[role="option"]')];
             const hi = opts.find(o => o.hasAttribute('data-highlighted'));
-            return { count: opts.length, idx: opts.indexOf(hi), text: hi ? hi.textContent.trim() : '' };
+            const pr = hi ? hi.getBoundingClientRect() : null;
+            return {
+              count: opts.length,
+              idx: opts.indexOf(hi),
+              text: hi ? hi.textContent.trim() : '',
+              inView: !!pr && pr.left >= lr.left - 1.5 && pr.right <= lr.right + 1.5,
+            };
             """
         )
-        assert highlighted["idx"] == 1, f"TriggerMenu ArrowDown wrap desync: {highlighted}"
+        assert highlighted["idx"] == 1 and highlighted["inView"], f"docked strip ArrowDown wrap/scroll desync: {highlighted}"
 
         browser.run("press", "Escape")
         time.sleep(0.12)
         assert browser.eval_json(
             'return document.querySelectorAll(\'[role="listbox"] [role="option"]\').length === 0 && !!document.querySelector(\'aside[aria-label="thread"]\');'
-        ), "ThreadPane closed on TriggerMenu Escape"
+        ), "ThreadPane closed on docked strip Escape"
 
         browser.eval_json(
             """
@@ -1565,13 +1591,14 @@ def run_suite(browser, base_url, world, out_dir, runner):
             return true;
             """
         )
-        browser.run("keyboard", "type", ":s")
+        browser.run("keyboard", "type", ":sm")
         browser.wait_for(
-            'return document.querySelectorAll(\'[role="listbox"] [role="option"]\').length > 0;',
-            label="trigger menu reopened",
+            'return document.querySelectorAll(\'aside[aria-label="thread"] form [role="listbox"] [role="option"]\').length > 0;',
+            label="docked strip reopened",
         )
-        for _ in range(tm_count + 1):
-            browser.run("press", "ArrowDown")
+        browser.run("press", "Tab")
+        browser.run("press", "Tab")
+        browser.run("press", "Shift+Tab")
         chosen_visible = browser.eval_json(
             """
             const hi = document.querySelector('[role="listbox"] [role="option"][data-highlighted]');
@@ -1583,7 +1610,7 @@ def run_suite(browser, base_url, world, out_dir, runner):
         ta_val = browser.eval_json(
             'return document.querySelector(\'aside[aria-label="thread"] textarea\').value;'
         )
-        assert ta_val.strip() and not ta_val.strip().startswith(":s"), f"TriggerMenu Enter did not insert visible item ({chosen_visible}): {ta_val!r}"
+        assert ta_val.strip() and not ta_val.strip().startswith(":sm"), f"docked strip Enter did not insert visible item ({chosen_visible}): {ta_val!r}"
         browser.eval_json(
             """
             const ta = document.querySelector('aside[aria-label="thread"] textarea');
@@ -2201,12 +2228,38 @@ def run_suite(browser, base_url, world, out_dir, runner):
             """
         )
         browser.wait_for(
-            'return !!document.querySelector(\'input[aria-label="status message"]\');',
-            label="status popover open",
+            'return !!document.querySelector(\'aside [aria-label="status editor"] input[aria-label="status message"]\');',
+            label="inline status drawer open",
         )
+        assert browser.eval_json('return document.querySelectorAll(\'[role="dialog"]\').length === 0;'), "status editor should not spawn floating dialog"
+        browser.eval_json(
+            """
+            const input = document.querySelector('input[aria-label="status message"]');
+            input.focus();
+            const d = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+            d.set.call(input, ':roc');
+            input.setSelectionRange(4, 4);
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            return true;
+            """
+        )
+        browser.wait_for(
+            'return document.querySelectorAll(\'aside [aria-label="status editor"] [role="listbox"] [role="option"]\').length > 0;',
+            label="inline status shortcode autocomplete open",
+        )
+        assert browser.eval_json('return document.querySelectorAll(\'[role="dialog"]\').length === 0;'), "status autocomplete should not spawn floating dialog"
+        browser.run("press", "Escape")
+        time.sleep(0.08)
+        assert browser.eval_json(
+            'return !document.querySelector(\'aside [aria-label="status editor"] [role="listbox"]\') && !!document.querySelector(\'input[aria-label="status message"]\');'
+        ), "status autocomplete Escape should keep drawer open"
         browser.eval_json(
             """
             const form = document.querySelector('input[aria-label="status message"]').closest('form');
+            const input = form.querySelector('input[aria-label="status message"]');
+            const d = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+            d.set.call(input, '');
+            input.dispatchEvent(new Event('input', { bubbles: true }));
             const pickerBtn = form.querySelector('button[aria-label="emoji picker"]');
             if (!pickerBtn) throw new Error('status emoji picker button not found');
             pickerBtn.click();
@@ -2214,12 +2267,13 @@ def run_suite(browser, base_url, world, out_dir, runner):
             """
         )
         browser.wait_for(
-            'return !!document.querySelector(\'button[aria-label=":partyblob:"]\');',
-            label="status emoji picker open",
+            'return !!document.querySelector(\'aside [aria-label="status editor"] button[aria-label="back to status"]\') && !!document.querySelector(\'aside [aria-label="status editor"] button[aria-label=":partyblob:"]\');',
+            label="inline status emoji grid open",
         )
+        assert browser.eval_json('return document.querySelectorAll(\'[role="dialog"]\').length === 0;'), "status emoji grid should not spawn floating dialog"
         browser.eval_json(
             """
-            document.querySelector('button[aria-label=":partyblob:"]').click();
+            document.querySelector('aside [aria-label="status editor"] button[aria-label=":partyblob:"]').click();
             return true;
             """
         )
@@ -2375,6 +2429,155 @@ def run_suite(browser, base_url, world, out_dir, runner):
         return f"topic+status live WS+DM+256c/120c+legacy19px+22px ok (ov={ov_desktop}, long={ov_long}, dm={ov_dm}, 22px={ov_22})"
 
     runner.check("channel topics and user status messages: set, render, persist", check_topics_and_statuses)
+
+    def check_option_a_and_single_surface_overlays():
+        open_general()
+        ta_base = browser.eval_json(
+            """
+            const ta = document.querySelector('main textarea');
+            const r = ta.getBoundingClientRect();
+            return { top: r.top, bottom: r.bottom };
+            """
+        )
+        browser.eval_json(
+            """
+            const ta = document.querySelector('main textarea');
+            ta.focus();
+            const d = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
+            d.set.call(ta, 'hello @al world');
+            ta.setSelectionRange(9, 9);
+            ta.dispatchEvent(new Event('input', { bubbles: true }));
+            ta.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'l' }));
+            return true;
+            """
+        )
+        browser.wait_for(
+            'return document.querySelectorAll(\'main form [role="listbox"] [role="option"]\').length >= 1;',
+            label="main composer docked mention strip open",
+        )
+        ta_open = browser.eval_json(
+            """
+            const ta = document.querySelector('main textarea');
+            const r = ta.getBoundingClientRect();
+            const lb = ta.closest('form').querySelector('[role="listbox"]');
+            return { top: r.top, bottom: r.bottom, stripH: lb.getBoundingClientRect().height, pos: getComputedStyle(lb).position };
+            """
+        )
+        assert abs(ta_open["top"] - ta_base["top"]) <= 0.5 and abs(ta_open["bottom"] - ta_base["bottom"]) <= 0.5, (
+            f"main composer textarea moved on docked strip open: base={ta_base} open={ta_open}"
+        )
+        assert ta_open["pos"] != "fixed" and 32 <= ta_open["stripH"] <= 42, f"unexpected strip layout: {ta_open}"
+
+        browser.eval_json(
+            """
+            const opt = document.querySelector('main form [role="listbox"] [role="option"]');
+            opt.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+            opt.click();
+            return true;
+            """
+        )
+        time.sleep(0.08)
+        mid_after = browser.eval_json(
+            """
+            const ta = document.querySelector('main textarea');
+            const r = ta.getBoundingClientRect();
+            return {
+              val: ta.value,
+              focused: document.activeElement === ta,
+              start: ta.selectionStart,
+              end: ta.selectionEnd,
+              top: r.top,
+              bottom: r.bottom,
+            };
+            """
+        )
+        assert mid_after["val"] == "hello @alice world", f"mid-string pill click corrupted value: {mid_after}"
+        assert mid_after["focused"] and mid_after["start"] == 13 and mid_after["end"] == 13, (
+            f"mid-string pill click lost focus or cursor: {mid_after}"
+        )
+        assert abs(mid_after["top"] - ta_base["top"]) <= 0.5 and abs(mid_after["bottom"] - ta_base["bottom"]) <= 0.5, (
+            f"main composer textarea moved on docked strip close: base={ta_base} after={mid_after}"
+        )
+        browser.eval_json(
+            """
+            const ta = document.querySelector('main textarea');
+            const d = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
+            d.set.call(ta, '');
+            ta.dispatchEvent(new Event('input', { bubbles: true }));
+            return true;
+            """
+        )
+
+        browser.eval_json(
+            """
+            const rows = [...document.querySelectorAll('main [data-msg-id]')];
+            rows.at(-1).querySelector('button[aria-label="message actions"]').click();
+            return true;
+            """
+        )
+        browser.wait_for(
+            'return !!document.querySelector(\'button[aria-label="more reactions"]\');',
+            label="bottom message actions open",
+        )
+        browser.eval_json('document.querySelector(\'button[aria-label="more reactions"]\').click(); return true;')
+        browser.wait_for(
+            'return !!document.querySelector(\'[role="dialog"][aria-label="emoji picker"]\');',
+            label="bottom message morphed emoji picker open",
+        )
+        time.sleep(0.12)
+        morphed = browser.eval_json(
+            """
+            const picker = document.querySelector('[role="dialog"][aria-label="emoji picker"]');
+            const r = picker.getBoundingClientRect();
+            return {
+              dialogs: document.querySelectorAll('[role="dialog"]').length,
+              hasBack: !!picker.querySelector('button[aria-label="back to message actions"]'),
+              left: r.left,
+              right: r.right,
+              top: r.top,
+              bottom: r.bottom,
+              h: r.height,
+              iw: window.innerWidth,
+              ih: window.innerHeight,
+            };
+            """
+        )
+        assert morphed["dialogs"] == 1 and morphed["hasBack"], f"expected single morphed surface with back button: {morphed}"
+        assert morphed["left"] >= -0.5 and morphed["right"] <= morphed["iw"] + 0.5, f"morphed picker horizontal clip: {morphed}"
+        assert morphed["top"] >= -0.5 and morphed["bottom"] <= morphed["ih"] + 0.5, f"morphed picker vertical clip: {morphed}"
+        assert morphed["h"] >= 180, f"bottom morphed picker squished: {morphed}"
+        browser.eval_json('document.querySelector(\'button[aria-label="back to message actions"]\').click(); return true;')
+        browser.wait_for(
+            'return !!document.querySelector(\'button[aria-label="more reactions"]\');',
+            label="back button returned to toolbar",
+        )
+        browser.run("press", "Escape")
+        time.sleep(0.1)
+
+        set_viewport(320, 568)
+        time.sleep(0.12)
+        browser.eval_json('document.querySelector(\'button[aria-label="open navigation"]\').click(); return true;')
+        time.sleep(0.25)
+        browser.eval_json('document.querySelector(\'button[aria-label="set status"]\').click(); return true;')
+        browser.wait_for(
+            'return !!document.querySelector(\'aside [aria-label="status editor"] input[aria-label="status message"]\');',
+            label="mobile 320px inline status drawer open",
+        )
+        assert browser.eval_json('return document.querySelectorAll(\'[role="dialog"]\').length === 0;'), "mobile status drawer spawned dialog"
+        browser.eval_json('document.querySelector(\'aside [aria-label="status editor"] button[aria-label="emoji picker"]\').click(); return true;')
+        browser.wait_for(
+            'return !!document.querySelector(\'aside [aria-label="status editor"] button[aria-label="back to status"]\');',
+            label="mobile 320px inline status emoji grid open",
+        )
+        ov_m320 = assert_no_horizontal_overflow(browser, "mobile 320x568 inline status emoji grid")
+        browser.eval_json('document.querySelector(\'aside [aria-label="status editor"] button[aria-label="close status editor"]\').click(); return true;')
+        browser.eval_json('document.querySelector(\'button[aria-label="close navigation"]\')?.click() || document.querySelector(\'.bg-scrim\')?.click(); return true;')
+        time.sleep(0.2)
+        set_viewport(1280, 800)
+        time.sleep(0.12)
+        return f"stationary=ok, stripH={ta_open['stripH']:.0f}px, bottomMorphH={morphed['h']:.0f}px, mobile320={ov_m320}"
+
+    runner.check("Option A docked strip, stationary textarea, and single-surface overlays", check_option_a_and_single_surface_overlays)
 
     def check_unread_favicon():
         open_general()

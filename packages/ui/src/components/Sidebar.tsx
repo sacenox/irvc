@@ -1,9 +1,19 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type FocusEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import {
   AtSign,
   Bell,
   Check,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Hash,
   LogOut,
@@ -18,19 +28,10 @@ import {
   UserPlus,
   Users,
   Volume2,
+  X,
 } from "lucide-react";
 import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
-import {
-  TriggerMenu,
-  TriggerMenuContent,
-  TriggerMenuInput,
-  TriggerMenuItem,
-  TriggerMenuList,
-  TriggerMenuStatus,
-  createTriggerMenuController,
-  type TriggerDefinition,
-} from "@ui-sdk/react/trigger-menu";
 import { cn } from "cn";
 import {
   Button,
@@ -61,8 +62,16 @@ import {
 import { groupMentions } from "../lib/mentions";
 import { useServer, useServerActive } from "../lib/server";
 import { toast, toastInfo } from "../lib/toast";
+import {
+  applyTriggerReplacement,
+  findActiveTrigger,
+  isDismissedMatch,
+  type DismissedTrigger,
+  type TriggerRule,
+} from "../lib/trigger";
 import type { Channel, GroupMention, UserSummary, VoiceOccupant } from "../lib/types";
 import type { Voice } from "../lib/voice";
+import AutocompleteStrip, { type AutocompleteOption } from "./AutocompleteStrip";
 import EmojiPicker from "./EmojiPicker";
 import VoiceBar from "./VoiceBar";
 import { userColor } from "../lib/scheme";
@@ -149,8 +158,15 @@ export default function Sidebar({
   onLogout,
 }: Props) {
   const server = useServer();
+  const active = useServerActive();
   const [creating, setCreating] = useState<"text" | "voice" | null>(null);
   const [showUsers, setShowUsers] = useState(true);
+  const [statusOpen, setStatusOpen] = useState(false);
+  const statusTriggerRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!active) setStatusOpen(false);
+  }, [active]);
 
   const texts = channels.filter((c) => c.type === "text").sort(byName);
   const voices = channels.filter((c) => c.type === "voice").sort(byName);
@@ -169,7 +185,7 @@ export default function Sidebar({
         )}
       </div>
 
-      <nav className="flex-1 space-y-5 overflow-y-auto px-2 pb-2">
+      <nav className="min-h-0 flex-1 space-y-5 overflow-y-auto px-2 pb-2">
         <div className="space-y-0.5">
           <ChannelRow
             icon={<Bell size={14} />}
@@ -304,21 +320,54 @@ export default function Sidebar({
         </Collapsible>
       </nav>
 
-      <div className="shrink-0 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:pb-2">
-        {showVoiceBar && voice.channel?.type === "dm" && (
-          <VoiceBar
-            voice={voice}
-            self={username}
-            deafened={deafened}
-            onDeafen={onDeafen}
-            openShare={openShare}
-            onOpenShare={onOpenShare}
-            occupants={voiceRooms[String(voice.channel.id)] ?? []}
-            className="mb-2"
-          />
-        )}
-        <div className="flex items-center gap-1.5 rounded-md px-1 py-1">
-          <StatusEditor username={username} status={status} onSave={onSetStatus} />
+      <div className="flex max-h-[calc(100%-3.5rem)] shrink-0 flex-col px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:pb-2">
+        <div className="min-h-0 overflow-y-auto">
+          {showVoiceBar && voice.channel?.type === "dm" && (
+            <VoiceBar
+              voice={voice}
+              self={username}
+              deafened={deafened}
+              onDeafen={onDeafen}
+              openShare={openShare}
+              onOpenShare={onOpenShare}
+              occupants={voiceRooms[String(voice.channel.id)] ?? []}
+              className="mb-2"
+            />
+          )}
+          {statusOpen && (
+            <StatusDrawer
+              status={status}
+              onSave={onSetStatus}
+              onClose={(focusTrigger) => {
+                setStatusOpen(false);
+                if (focusTrigger) {
+                  requestAnimationFrame(() => statusTriggerRef.current?.focus());
+                }
+              }}
+            />
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5 rounded-md px-1 py-1">
+          <button
+            ref={statusTriggerRef}
+            type="button"
+            aria-label="set status"
+            aria-expanded={statusOpen}
+            title={status ? `${username}: ${formatEmojiPlain(status)}` : "set status"}
+            onClick={() => setStatusOpen((v) => !v)}
+            className={cn(
+              "flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-raised",
+              statusOpen && "bg-raised",
+            )}
+          >
+            <Dot on />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm text-fg">{username}</span>
+              <span className={cn("block truncate text-xs", status ? "text-muted" : "text-faint")}>
+                {status ? <EmojiText text={status} /> : "set status"}
+              </span>
+            </span>
+          </button>
           <InviteButton />
           <IconButton
             label={settingsScope === "server" ? "server settings" : "settings"}
@@ -721,72 +770,154 @@ function MuteItems({
 }
 
 const maxStatusRunes = 120;
-const maxStatusEmojiSuggestions = 8;
+const maxStatusEmojiSuggestions = 64;
 
-function StatusEditor({
-  username,
+function StatusDrawer({
   status,
   onSave,
+  onClose,
 }: {
-  username: string;
   status: string;
   onSave: (next: string) => Promise<void>;
+  onClose: (focusTrigger?: boolean) => void;
 }) {
-  const server = useServer();
-  const active = useServerActive();
   const { custom, byName: customByName, showCustom, autocomplete } = useEmojis();
-  const [open, setOpen] = useState(false);
-  const [showPicker, setShowPicker] = useState(false);
+  const [mode, setMode] = useState<"edit" | "emoji">("edit");
   const [draft, setDraft] = useState(status);
   const [saving, setSaving] = useState(false);
-  const [triggerMenu] = useState(() => createTriggerMenuController());
-  const [popoverEl, setPopoverEl] = useState<HTMLDivElement | null>(null);
+  const [caret, setCaret] = useState<number | null>(null);
+  const [focused, setFocused] = useState(false);
+  const [dismissed, setDismissed] = useState<DismissedTrigger | null>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const listboxId = useId();
+  const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const savedSelectionRef = useRef<{ start: number; end: number }>({
+    start: status.length,
+    end: status.length,
+  });
 
-  useEffect(() => {
-    if (!active) {
-      setOpen(false);
-      setShowPicker(false);
-      triggerMenu.close();
-    }
-  }, [active, triggerMenu]);
-
-  const triggers = useMemo<TriggerDefinition<string>[]>(
+  const triggerRules = useMemo<TriggerRule[]>(
     () =>
       autocomplete
         ? [
             {
               char: ":",
               pattern: /[a-z0-9_+-]/i,
-              maxLength: 32,
-              filter: false,
-              insert: (item) => `${item.value} `,
+              maxLength: 80,
             },
           ]
         : [],
     [autocomplete],
   );
 
+  const rawMatch = useMemo(() => {
+    if (mode !== "edit" || !focused || caret === null) return null;
+    return findActiveTrigger(draft, caret, triggerRules);
+  }, [mode, focused, caret, draft, triggerRules]);
+
+  useEffect(() => {
+    if (!rawMatch && dismissed) {
+      setDismissed(null);
+    } else if (
+      rawMatch &&
+      dismissed &&
+      (rawMatch.trigger !== dismissed.trigger || rawMatch.start !== dismissed.start)
+    ) {
+      setDismissed(null);
+    }
+  }, [rawMatch, dismissed]);
+
+  const activeMatch = useMemo(() => {
+    if (!rawMatch || isDismissedMatch(rawMatch, dismissed)) return null;
+    return rawMatch;
+  }, [rawMatch, dismissed]);
+
+  const suggestions = useMemo<AutocompleteOption[]>(() => {
+    if (!activeMatch || activeMatch.trigger !== ":") return [];
+    const q = activeMatch.query.trim();
+    if (!q) return [];
+    return searchEmojis(q, custom, showCustom, maxStatusEmojiSuggestions).map((item) => ({
+      id: `${item.kind}:${item.name}`,
+      kind: "emoji",
+      label: item.name,
+      emoji: item,
+      insertText: emojiToken(item),
+    }));
+  }, [activeMatch, custom, showCustom]);
+
+  const stripOpen = activeMatch !== null && suggestions.length > 0;
+  const safeIndex = suggestions.length > 0 ? Math.min(activeIndex, suggestions.length - 1) : 0;
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [activeMatch?.trigger, activeMatch?.start, activeMatch?.query]);
+
   const normalized = draft.trim().replace(/\s+/g, " ");
   const runeCount = Array.from(normalized).length;
   const overLimit = runeCount > maxStatusRunes;
   const showPreview = hasEmojiShortcode(normalized, customByName, showCustom);
 
-  function insertEmoji(item: EmojiItem) {
-    const token = `${emojiToken(item)} `;
-    const el = inputRef.current;
-    if (!el) {
-      setDraft((d) => d + token);
+  function syncCaretFrom(el: HTMLInputElement) {
+    if (el.selectionStart !== el.selectionEnd) {
+      setCaret(null);
       return;
     }
-    const start = el.selectionStart ?? draft.length;
-    const end = el.selectionEnd ?? draft.length;
-    setDraft((d) => d.slice(0, start) + token + d.slice(end));
-    const pos = start + token.length;
+    setCaret(el.selectionStart);
+  }
+
+  function pickSuggestion(option: AutocompleteOption) {
+    if (!activeMatch) return;
+    const { value: nextDraft, caret: nextCaret } = applyTriggerReplacement(
+      draft,
+      activeMatch,
+      option.insertText,
+    );
+    setDraft(nextDraft);
+    setCaret(nextCaret);
+    setDismissed(null);
+    setActiveIndex(0);
     requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(nextCaret, nextCaret);
+    });
+  }
+
+  function openEmojiGrid() {
+    const el = inputRef.current;
+    savedSelectionRef.current = {
+      start: el?.selectionStart ?? draft.length,
+      end: el?.selectionEnd ?? draft.length,
+    };
+    setFocused(false);
+    setDismissed(null);
+    setMode("emoji");
+  }
+
+  function returnToEdit(nextCursor?: number) {
+    setMode("edit");
+    const pos = nextCursor ?? savedSelectionRef.current.end;
+    requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (!el) return;
       el.focus();
       el.setSelectionRange(pos, pos);
+      setFocused(true);
+      setCaret(pos);
     });
+  }
+
+  function insertEmojiFromGrid(item: EmojiItem) {
+    const token = `${emojiToken(item)} `;
+    const { start, end } = savedSelectionRef.current;
+    const safeStart = Math.min(start, draft.length);
+    const safeEnd = Math.min(Math.max(end, safeStart), draft.length);
+    setDraft((d) => d.slice(0, safeStart) + token + d.slice(safeEnd));
+    const pos = safeStart + token.length;
+    savedSelectionRef.current = { start: pos, end: pos };
+    returnToEdit(pos);
   }
 
   async function submit(next: string) {
@@ -795,176 +926,196 @@ function StatusEditor({
     setSaving(true);
     try {
       await onSave(next);
-      setShowPicker(false);
-      triggerMenu.close();
-      setOpen(false);
+      onClose(true);
     } finally {
       setSaving(false);
     }
   }
 
+  function onInputKeyDown(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.nativeEvent.isComposing) return;
+    if (stripOpen && activeMatch) {
+      if (e.key === "Tab" && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        setActiveIndex((idx) =>
+          e.shiftKey
+            ? (idx - 1 + suggestions.length) % suggestions.length
+            : (idx + 1) % suggestions.length,
+        );
+        return;
+      }
+      if (e.key === "ArrowDown" && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        setActiveIndex((idx) => (idx + 1) % suggestions.length);
+        return;
+      }
+      if (e.key === "ArrowUp" && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        setActiveIndex((idx) => (idx - 1 + suggestions.length) % suggestions.length);
+        return;
+      }
+      if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        const chosen = suggestions[safeIndex];
+        if (chosen) pickSuggestion(chosen);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setDismissed({ trigger: activeMatch.trigger, start: activeMatch.start });
+        return;
+      }
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      onClose(true);
+    }
+  }
+
+  function onInputBlur(e: FocusEvent<HTMLInputElement>) {
+    const next = e.relatedTarget;
+    if (next instanceof Node && containerRef.current?.contains(next)) return;
+    setFocused(false);
+  }
+
   return (
-    <Popover
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (next) {
-          setDraft(status);
-        } else {
-          setShowPicker(false);
-          triggerMenu.close();
+    <div
+      ref={containerRef}
+      role="region"
+      aria-label="status editor"
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && !e.defaultPrevented && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (mode === "emoji") returnToEdit();
+          else onClose(true);
         }
       }}
+      className="mb-2 overflow-hidden rounded-lg border border-line bg-raised"
     >
-      <PopoverTrigger
-        render={
-          <button
-            type="button"
-            aria-label="set status"
-            title={status ? `${username}: ${formatEmojiPlain(status)}` : "set status"}
-            className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-raised"
-          >
-            <Dot on />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm text-fg">{username}</span>
-              <span className={cn("block truncate text-xs", status ? "text-muted" : "text-faint")}>
-                {status ? <EmojiText text={status} /> : "set status"}
-              </span>
-            </span>
-          </button>
-        }
-      />
-      <PopoverContent
-        ref={setPopoverEl}
-        side="top"
-        align="start"
-        sideOffset={6}
-        aria-label="status message"
-        className="w-72 max-w-[calc(100vw-1rem)] p-2.5"
-      >
+      {mode === "emoji" ? (
+        <div className="flex flex-col">
+          <div className="flex items-center justify-between gap-1 border-b border-line px-2 py-1.5">
+            <button
+              type="button"
+              aria-label="back to status"
+              onClick={() => returnToEdit()}
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium text-muted transition-colors hover:bg-surface hover:text-fg"
+            >
+              <ChevronLeft size={13} aria-hidden="true" />
+              <span>status</span>
+            </button>
+            <IconButton
+              label="close status editor"
+              size="sm"
+              className="size-6"
+              onClick={() => onClose(true)}
+            >
+              <X size={13} />
+            </IconButton>
+          </div>
+          <EmojiPicker embedded onPick={insertEmojiFromGrid} onClose={() => returnToEdit()} />
+        </div>
+      ) : (
         <form
-          className="space-y-2"
           onSubmit={(e) => {
             e.preventDefault();
-            if (triggerMenu.isOpen() || overLimit) return;
+            if (stripOpen || overLimit) return;
             void submit(draft);
           }}
         >
-          <div className="flex items-center justify-between text-xs text-faint">
+          <div className="flex items-center justify-between gap-2 px-2.5 pt-2 pb-1 text-xs text-faint">
             <span>status</span>
-            <span className={cn("font-mono tabular-nums", overLimit && "text-danger")}>
-              {runeCount}/{maxStatusRunes}
-            </span>
-          </div>
-          <TriggerMenu controller={triggerMenu} triggers={triggers} autoHighlight loop>
             <div className="flex items-center gap-1.5">
-              <TriggerMenuInput
-                render={
-                  <TextInput
-                    ref={inputRef}
-                    autoFocus
-                    value={draft}
-                    placeholder="what are you up to?"
-                    aria-label="status message"
-                    onChange={(e) => setDraft(e.target.value)}
-                    className="min-w-0 flex-1"
-                  />
-                }
-              />
-              <Popover open={showPicker} onOpenChange={setShowPicker}>
-                <PopoverTrigger
-                  render={
-                    <IconButton label="emoji picker" size="sm" className="shrink-0">
-                      <Smile />
-                    </IconButton>
-                  }
-                />
-                <PopoverContent
-                  anchor={popoverEl}
-                  side="top"
-                  align="start"
-                  sideOffset={8}
-                  finalFocus={() => inputRef.current}
-                  aria-label="emoji picker"
-                  className="p-0"
-                >
-                  <EmojiPicker
-                    onPick={(item) => {
-                      insertEmoji(item);
-                      setShowPicker(false);
-                    }}
-                    onClose={() => setShowPicker(false)}
-                  />
-                </PopoverContent>
-              </Popover>
-            </div>
-            <div className="sr-only">
-              <TriggerMenuStatus />
-            </div>
-            <TriggerMenuContent
-              side="top"
-              align="start"
-              sideOffset={6}
-              collisionPadding={8}
-              className="menu w-64"
-            >
-              <TriggerMenuList>
-                {(state) =>
-                  state.trigger === ":" && state.query.trim()
-                    ? searchEmojis(state.query, custom, showCustom, maxStatusEmojiSuggestions).map(
-                        (emoji) => (
-                          <TriggerMenuItem
-                            key={`${emoji.kind}:${emoji.name}`}
-                            value={emojiToken(emoji)}
-                            label={emoji.name}
-                            className="menu-item"
-                          >
-                            {emoji.kind === "custom" ? (
-                              <span className="inline-flex size-5 shrink-0 items-center justify-center">
-                                <img
-                                  src={server.mediaUrl(emoji.url)}
-                                  alt={`:${emoji.name}:`}
-                                  className="size-4 object-contain"
-                                />
-                              </span>
-                            ) : (
-                              <span className="inline-flex size-5 shrink-0 items-center justify-center text-base leading-none">
-                                {emoji.char}
-                              </span>
-                            )}
-                            <span className="truncate font-mono text-xs">:{emoji.name}:</span>
-                          </TriggerMenuItem>
-                        ),
-                      )
-                    : null
-                }
-              </TriggerMenuList>
-            </TriggerMenuContent>
-          </TriggerMenu>
-          {showPreview && (
-            <div className="truncate rounded bg-surface px-2 py-1 text-xs text-muted">
-              <EmojiText text={normalized} />
-            </div>
-          )}
-          <div className="flex items-center justify-end gap-1.5">
-            {status && (
-              <Button
-                type="button"
-                variant="ghost"
+              <span className={cn("font-mono tabular-nums", overLimit && "text-danger")}>
+                {runeCount}/{maxStatusRunes}
+              </span>
+              <IconButton
+                label="close status editor"
                 size="sm"
-                disabled={saving}
-                onClick={() => void submit("")}
+                className="size-6"
+                onClick={() => onClose(true)}
               >
-                clear
-              </Button>
+                <X size={13} />
+              </IconButton>
+            </div>
+          </div>
+          {stripOpen && (
+            <AutocompleteStrip
+              id={listboxId}
+              label="emoji suggestions"
+              options={suggestions}
+              activeIndex={safeIndex}
+              onHover={setActiveIndex}
+              onPick={pickSuggestion}
+              className="border-t border-line"
+              pillClassName="max-w-[calc(100%-0.5rem)]"
+            />
+          )}
+          <div className="space-y-2 p-2.5 pt-1.5">
+            <div className="flex items-center gap-1.5">
+              <TextInput
+                ref={inputRef}
+                autoFocus
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded={stripOpen}
+                aria-controls={stripOpen ? listboxId : undefined}
+                aria-activedescendant={stripOpen ? `${listboxId}-opt-${safeIndex}` : undefined}
+                value={draft}
+                placeholder="what are you up to?"
+                aria-label="status message"
+                onFocus={(e) => {
+                  setFocused(true);
+                  syncCaretFrom(e.currentTarget);
+                }}
+                onBlur={onInputBlur}
+                onClick={(e) => syncCaretFrom(e.currentTarget)}
+                onKeyUp={(e) => syncCaretFrom(e.currentTarget)}
+                onChange={(e) => {
+                  if (document.activeElement === e.currentTarget) setFocused(true);
+                  setDraft(e.target.value);
+                  syncCaretFrom(e.currentTarget);
+                }}
+                onKeyDown={onInputKeyDown}
+                className="min-w-0 flex-1"
+              />
+              <IconButton
+                label="emoji picker"
+                size="sm"
+                className="shrink-0"
+                onClick={openEmojiGrid}
+              >
+                <Smile />
+              </IconButton>
+            </div>
+            {showPreview && (
+              <div className="truncate rounded bg-surface px-2 py-1 text-xs text-muted">
+                <EmojiText text={normalized} />
+              </div>
             )}
-            <Button type="submit" variant="primary" size="sm" disabled={saving || overLimit}>
-              save
-            </Button>
+            <div className="flex items-center justify-end gap-1.5">
+              {status && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={saving}
+                  onClick={() => void submit("")}
+                >
+                  clear
+                </Button>
+              )}
+              <Button type="submit" variant="primary" size="sm" disabled={saving || overLimit}>
+                save
+              </Button>
+            </div>
           </div>
         </form>
-      </PopoverContent>
-    </Popover>
+      )}
+    </div>
   );
 }
 

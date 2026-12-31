@@ -160,6 +160,11 @@
   .input-lg {
     @apply h-11 text-base;
   }
+  .composer-input::placeholder {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 
   .menu {
     @apply min-w-44 rounded-lg border border-line bg-raised p-1 text-fg shadow-xl outline-none;
@@ -448,6 +453,7 @@
     display: inline-block;
     height: 1.25em;
     width: auto;
+    max-width: 2.5em;
     margin: 0 0.06em;
     vertical-align: -0.25em;
     border: 0;
