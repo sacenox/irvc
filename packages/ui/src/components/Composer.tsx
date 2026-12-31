@@ -80,6 +80,7 @@ export default function Composer({
   const [focused, setFocused] = useState(false);
   const [dismissed, setDismissed] = useState<DismissedTrigger | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [formEl, setFormEl] = useState<HTMLFormElement | null>(null);
   const listboxId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
@@ -581,7 +582,10 @@ export default function Composer({
         </div>
       )}
       <form
-        ref={formRef}
+        ref={(el) => {
+          formRef.current = el;
+          setFormEl(el);
+        }}
         onSubmit={(e: FormEvent) => {
           e.preventDefault();
           send();
@@ -610,98 +614,7 @@ export default function Composer({
             onPick={pickSuggestion}
           />
         )}
-        <div className={cn("flex w-full items-end gap-1.5 p-1.5", dragging && "opacity-15")}>
-          <input
-            ref={file}
-            type="file"
-            multiple
-            hidden
-            onChange={(e) => {
-              attach([...(e.target.files ?? [])]);
-              e.target.value = "";
-            }}
-          />
-          <IconButton
-            label="attach file"
-            size="sm"
-            onClick={() => file.current?.click()}
-            className="mb-0.5"
-          >
-            <Paperclip />
-          </IconButton>
-          <Popover
-            open={showEmojiPicker}
-            onOpenChange={(next) => {
-              setShowEmojiPicker(next);
-              if (next) {
-                closeGifs();
-                setFocused(false);
-              }
-            }}
-          >
-            <PopoverTrigger
-              render={
-                <IconButton label="emoji picker" size="sm" className="mb-0.5">
-                  <Smile />
-                </IconButton>
-              }
-            />
-            <PopoverContent
-              side="top"
-              align="start"
-              sideOffset={8}
-              aria-label="emoji picker"
-              className="p-0"
-            >
-              <EmojiPicker
-                onPick={(item) => {
-                  const token = emojiToken(item);
-                  insert(token + " ");
-                  setShowEmojiPicker(false);
-                }}
-                onClose={() => setShowEmojiPicker(false)}
-              />
-            </PopoverContent>
-          </Popover>
-          <Popover
-            modal="trap-focus"
-            container={typeof document === "undefined" ? undefined : document.body}
-            open={picker !== null}
-            onOpenChange={(next) => {
-              if (next) {
-                setShowEmojiPicker(false);
-                setFocused(false);
-                openGifs("");
-              } else {
-                closeGifs();
-              }
-            }}
-          >
-            <PopoverTrigger
-              render={
-                <IconButton label="gif picker" size="sm" className="mb-0.5">
-                  <Film />
-                </IconButton>
-              }
-            />
-            <PopoverContent
-              side="top"
-              align="start"
-              sideOffset={8}
-              aria-label="gif picker"
-              className="p-0"
-            >
-              {picker && (
-                <GifPicker
-                  state={picker}
-                  onQueryChange={updateGifQuery}
-                  onSearch={searchGifs}
-                  onPick={pickGif}
-                  onClose={closeGifs}
-                />
-              )}
-            </PopoverContent>
-          </Popover>
+        <div className={cn("flex w-full flex-col", dragging && "opacity-15")}>
           <SdkTextarea
             ref={textarea}
             autoResize
@@ -729,18 +642,125 @@ export default function Composer({
             }}
             onKeyDown={onKeyDown}
             onPaste={onPaste}
-            className="composer-input max-h-[200px] min-h-7 min-w-0 flex-1 resize-none self-center bg-transparent py-1 text-base leading-6 outline-none md:text-sm"
+            className="composer-input max-h-[200px] min-h-6 w-full resize-none bg-transparent px-3 pt-2 pb-1 text-base leading-6 outline-none md:text-sm"
           />
-          <Button
-            type="submit"
-            variant="primary"
-            size="sm"
-            className="mb-0.5"
-            disabled={!body.trim()}
-            aria-label="send message"
-          >
-            <SendHorizontal />
-          </Button>
+          <div className="flex items-center justify-between gap-2 px-1.5 pt-0.5 pb-1.5">
+            <div className="flex items-center gap-0.5">
+              <input
+                ref={file}
+                type="file"
+                multiple
+                hidden
+                onChange={(e) => {
+                  attach([...(e.target.files ?? [])]);
+                  e.target.value = "";
+                }}
+              />
+              <IconButton
+                label="attach file"
+                size="sm"
+                onClick={() => file.current?.click()}
+                className="size-8 md:size-7"
+              >
+                <Paperclip />
+              </IconButton>
+              <Popover
+                open={showEmojiPicker}
+                onOpenChange={(next) => {
+                  setShowEmojiPicker(next);
+                  if (next) {
+                    closeGifs();
+                    setFocused(false);
+                  }
+                }}
+              >
+                <PopoverTrigger
+                  render={
+                    <IconButton
+                      label="emoji picker"
+                      variant={showEmojiPicker ? "secondary" : "ghost"}
+                      size="sm"
+                      className="size-8 md:size-7"
+                    >
+                      <Smile />
+                    </IconButton>
+                  }
+                />
+                <PopoverContent
+                  anchor={formEl ?? undefined}
+                  side="top"
+                  align="start"
+                  sideOffset={8}
+                  aria-label="emoji picker"
+                  className="p-0"
+                >
+                  <EmojiPicker
+                    onPick={(item) => {
+                      const token = emojiToken(item);
+                      insert(token + " ");
+                      setShowEmojiPicker(false);
+                    }}
+                    onClose={() => setShowEmojiPicker(false)}
+                  />
+                </PopoverContent>
+              </Popover>
+              <Popover
+                modal="trap-focus"
+                container={typeof document === "undefined" ? undefined : document.body}
+                open={picker !== null}
+                onOpenChange={(next) => {
+                  if (next) {
+                    setShowEmojiPicker(false);
+                    setFocused(false);
+                    openGifs("");
+                  } else {
+                    closeGifs();
+                  }
+                }}
+              >
+                <PopoverTrigger
+                  render={
+                    <IconButton
+                      label="gif picker"
+                      variant={picker !== null ? "secondary" : "ghost"}
+                      size="sm"
+                      className="size-8 md:size-7"
+                    >
+                      <Film />
+                    </IconButton>
+                  }
+                />
+                <PopoverContent
+                  anchor={formEl ?? undefined}
+                  side="top"
+                  align="start"
+                  sideOffset={8}
+                  aria-label="gif picker"
+                  className="p-0"
+                >
+                  {picker && (
+                    <GifPicker
+                      state={picker}
+                      onQueryChange={updateGifQuery}
+                      onSearch={searchGifs}
+                      onPick={pickGif}
+                      onClose={closeGifs}
+                    />
+                  )}
+                </PopoverContent>
+              </Popover>
+            </div>
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              className="h-8 px-2.5 md:h-7 md:px-2.5"
+              disabled={!body.trim()}
+              aria-label="send message"
+            >
+              <SendHorizontal />
+            </Button>
+          </div>
         </div>
       </form>
     </div>

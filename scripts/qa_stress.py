@@ -2434,11 +2434,22 @@ def run_suite(browser, base_url, world, out_dir, runner):
         open_general()
         ta_base = browser.eval_json(
             """
-            const ta = document.querySelector('main textarea');
+            const form = document.querySelector('main form');
+            const ta = form.querySelector('textarea');
+            const fr = form.getBoundingClientRect();
             const r = ta.getBoundingClientRect();
-            return { top: r.top, bottom: r.bottom };
+            const btns = ['attach file', 'emoji picker', 'gif picker', 'send message'].map(lbl => {
+              const br = form.querySelector(`button[aria-label="${lbl}"]`).getBoundingClientRect();
+              return { lbl, top: br.top, h: br.height };
+            });
+            return { formW: fr.width, taW: r.width, top: r.top, bottom: r.bottom, btns };
             """
         )
+        assert ta_base["taW"] >= ta_base["formW"] - 4, f"composer textarea not full width: {ta_base}"
+        b_tops = [b["top"] for b in ta_base["btns"]]
+        b_hs = [b["h"] for b in ta_base["btns"]]
+        assert max(b_tops) - min(b_tops) <= 0.5 and max(b_hs) - min(b_hs) <= 0.5, f"composer action icons misaligned: {ta_base['btns']}"
+        assert min(b_tops) >= ta_base["bottom"] - 1, f"composer action bar overlaps textarea: {ta_base}"
         browser.eval_json(
             """
             const ta = document.querySelector('main textarea');
