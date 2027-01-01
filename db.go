@@ -19,14 +19,27 @@ type User struct {
 }
 
 type Channel struct {
-	ID        int64   `json:"id"`
-	Type      string  `json:"type"`
-	Name      string  `json:"name"`
-	Topic     string  `json:"topic,omitempty"`
-	Position  int     `json:"position"`
-	Permanent bool    `json:"permanent"`
-	Unread    int     `json:"unread"`
-	Members   []int64 `json:"members,omitempty"`
+	ID             int64   `json:"id"`
+	Type           string  `json:"type"`
+	Name           string  `json:"name"`
+	Topic          string  `json:"topic,omitempty"`
+	Position       int     `json:"position"`
+	Permanent      bool    `json:"permanent"`
+	Unread         *int    `json:"unread,omitempty"`
+	UnreadThreads  *int    `json:"unreadThreads,omitempty"`
+	UnreadMentions *int    `json:"unreadMentions,omitempty"`
+	Members        []int64 `json:"members,omitempty"`
+}
+
+func intPtr(v int) *int {
+	return &v
+}
+
+func (c Channel) unreadCount() int {
+	if c.Unread == nil {
+		return 0
+	}
+	return *c.Unread
 }
 
 type Message struct {
@@ -158,6 +171,7 @@ CREATE TABLE IF NOT EXISTS mentions (
 	message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
 	user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 	kind       TEXT NOT NULL,
+	unread     INTEGER NOT NULL DEFAULT 1,
 	PRIMARY KEY (message_id, user_id)
 );
 CREATE TABLE IF NOT EXISTS emojis (
@@ -186,6 +200,8 @@ func migrate(db *sql.DB) {
 	db.Exec(`CREATE INDEX IF NOT EXISTS idx_messages_replies ON messages(channel_id, thread_root_id, id) WHERE thread_root_id IS NOT NULL`)
 	db.Exec(`CREATE INDEX IF NOT EXISTS idx_messages_user ON messages(user_id, id)`)
 	migrateSearch(db)
+	migrateMentionsUnread(db)
+	migrateThreadReadState(db)
 	db.Exec(`ALTER TABLE channels ADD COLUMN permanent INTEGER NOT NULL DEFAULT 0`)
 	db.Exec(`ALTER TABLE channels ADD COLUMN topic TEXT NOT NULL DEFAULT ''`)
 	db.Exec(`ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT ''`)
@@ -292,5 +308,107 @@ func migrateUsersInactivity(db *sql.DB) {
 	`, now, sessionSec)
 	if err != nil {
 		log.Fatalf("migrate users inactivity: %v", err)
+	}
+}
+
+func hasColumn(db *sql.DB, table, column string) bool {
+	rows, err := db.Query(`PRAGMA table_info(` + table + `)`)
+	if err != nil {
+		log.Fatalf("table_info %s: %v", table, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, typ string
+		var notNull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &typ, &notNull, &dflt, &pk); err != nil {
+			log.Fatalf("scan table_info %s: %v", table, err)
+		}
+		if name == column {
+			return true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		log.Fatalf("table_info %s rows: %v", table, err)
+	}
+	return false
+}
+
+func migrateMentionsUnread(db *sql.DB) {
+	if !hasColumn(db, "mentions", "unread") {
+		tx, err := db.Begin()
+		if err != nil {
+			log.Fatalf("migrate mentions unread begin: %v", err)
+		}
+		defer tx.Rollback()
+		if _, err := tx.Exec(`ALTER TABLE mentions ADD COLUMN unread INTEGER NOT NULL DEFAULT 1`); err != nil {
+			log.Fatalf("migrate mentions add unread: %v", err)
+		}
+		if _, err := tx.Exec(`
+			UPDATE mentions
+			SET unread = CASE
+				WHEN message_id > COALESCE(
+					(SELECT r.last_read_message_id
+					 FROM read_state r
+					 JOIN messages m ON m.id = mentions.message_id
+					 WHERE r.user_id = mentions.user_id AND r.channel_id = m.channel_id),
+					0
+				) THEN 1
+				ELSE 0
+			END
+		`); err != nil {
+			log.Fatalf("migrate mentions backfill unread: %v", err)
+		}
+		if err := tx.Commit(); err != nil {
+			log.Fatalf("migrate mentions unread commit: %v", err)
+		}
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_mentions_user_unread ON mentions(user_id, unread, message_id)`); err != nil {
+		log.Fatalf("migrate mentions unread index: %v", err)
+	}
+}
+
+func migrateThreadReadState(db *sql.DB) {
+	var exists int
+	if err := db.QueryRow(
+		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'thread_read_state'`,
+	).Scan(&exists); err != nil {
+		log.Fatalf("check thread_read_state: %v", err)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		log.Fatalf("migrate thread_read_state begin: %v", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`
+		CREATE TABLE IF NOT EXISTS thread_read_state (
+			user_id              INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			thread_root_id       INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+			last_read_message_id INTEGER NOT NULL DEFAULT 0,
+			updated_at           INTEGER NOT NULL,
+			PRIMARY KEY (user_id, thread_root_id)
+		)
+	`); err != nil {
+		log.Fatalf("create thread_read_state: %v", err)
+	}
+	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS idx_thread_read_state_root ON thread_read_state(thread_root_id)`); err != nil {
+		log.Fatalf("create thread_read_state index: %v", err)
+	}
+	if exists == 0 {
+		if _, err := tx.Exec(`
+			INSERT OR IGNORE INTO thread_read_state (user_id, thread_root_id, last_read_message_id, updated_at)
+			SELECT r.user_id, m.thread_root_id, MAX(m.id), r.updated_at
+			FROM messages m
+			JOIN messages root ON root.id = m.thread_root_id
+			JOIN read_state r ON r.channel_id = m.channel_id
+			WHERE m.thread_root_id IS NOT NULL AND m.id <= r.last_read_message_id
+			GROUP BY r.user_id, m.thread_root_id
+		`); err != nil {
+			log.Fatalf("backfill thread_read_state: %v", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		log.Fatalf("migrate thread_read_state commit: %v", err)
 	}
 }

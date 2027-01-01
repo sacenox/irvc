@@ -119,7 +119,7 @@ func (s *Server) handleAddMember(c *gin.Context) {
 	}
 	if _, err := s.db.Exec(
 		`INSERT OR REPLACE INTO read_state (user_id, channel_id, last_read_message_id, updated_at)
-		 VALUES (?, ?, (SELECT COALESCE(MAX(id), 0) FROM messages WHERE channel_id = ?), ?)`,
+		 VALUES (?, ?, (SELECT COALESCE(MAX(id), 0) FROM messages WHERE channel_id = ? AND thread_root_id IS NULL), ?)`,
 		req.UserID, channelID, channelID, time.Now().Unix(),
 	); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
@@ -143,6 +143,7 @@ func (s *Server) handleLeaveGroup(c *gin.Context) {
 	for _, query := range []string{
 		`DELETE FROM members WHERE channel_id = ?1 AND user_id = ?2`,
 		`DELETE FROM read_state WHERE channel_id = ?1 AND user_id = ?2`,
+		`DELETE FROM thread_read_state WHERE user_id = ?2 AND thread_root_id IN (SELECT id FROM messages WHERE channel_id = ?1)`,
 		`DELETE FROM channel_prefs WHERE channel_id = ?1 AND user_id = ?2`,
 		`DELETE FROM mentions WHERE user_id = ?2 AND message_id IN (SELECT id FROM messages WHERE channel_id = ?1)`,
 		`DELETE FROM messages WHERE channel_id = ?1 AND NOT EXISTS (SELECT 1 FROM members WHERE channel_id = ?1)`,

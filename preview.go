@@ -726,7 +726,7 @@ func (s *Server) handleDeletePreview(c *gin.Context) {
 		return
 	}
 	user := c.MustGet("user").(User)
-	if !s.checkOwnMessage(c, msgID, user.ID) {
+	if _, ok := s.checkOwnMessage(c, msgID, user.ID); !ok {
 		return
 	}
 	channelID, err := s.removePreview(msgID, user.ID)

@@ -70,6 +70,7 @@ import { userColor } from "../lib/scheme";
 interface Props {
   channels: Channel[];
   unread: Record<number, number>;
+  channelMentions?: Record<number, number>;
   selected: Channel | null;
   mentions: number;
   mentionsOpen: boolean;
@@ -111,6 +112,7 @@ interface Props {
 export default function Sidebar({
   channels,
   unread,
+  channelMentions,
   selected,
   mentions,
   mentionsOpen,
@@ -199,6 +201,7 @@ export default function Sidebar({
               icon={<Hash size={14} />}
               name={c.name}
               badge={unread[c.id]}
+              mentionCount={channelMentions?.[c.id]}
               active={selected?.id === c.id}
               onSelect={() => onSelect(c)}
               actions={
@@ -269,6 +272,7 @@ export default function Sidebar({
               icon={c.type === "group" ? <Users size={14} /> : <AtSign size={14} />}
               name={c.name}
               badge={unread[c.id]}
+              mentionCount={channelMentions?.[c.id]}
               active={selected?.id === c.id}
               onSelect={() => onSelect(c)}
               actions={
@@ -368,6 +372,7 @@ function ChannelRow({
   icon,
   name,
   badge,
+  mentionCount,
   hint,
   active,
   onSelect,
@@ -376,11 +381,13 @@ function ChannelRow({
   icon: ReactNode;
   name: string;
   badge?: number;
+  mentionCount?: number;
   hint?: string;
   active: boolean;
   onSelect: () => void;
   actions?: ReactNode;
 }) {
+  const hasMentions = Boolean(mentionCount && mentionCount > 0);
   return (
     <div
       className={cn(
@@ -394,12 +401,23 @@ function ChannelRow({
         className={cn(
           "row flex-1 hover:bg-transparent",
           active && "font-medium text-fg",
-          !active && !!badge && "row-unread",
+          !active && (!!badge || hasMentions) && "row-unread",
         )}
       >
         <span className="text-faint">{icon}</span>
         <span className="flex-1 truncate">{name}</span>
-        {!!badge && <span className="badge">{badge > 99 ? "99+" : badge}</span>}
+        {!!badge && (
+          <span className="inline-flex shrink-0 items-center gap-1">
+            {hasMentions && (
+              <AtSign
+                size={12}
+                className="shrink-0 text-accent"
+                aria-label={`${mentionCount} unread ${mentionCount === 1 ? "mention" : "mentions"}`}
+              />
+            )}
+            <span className="badge">{badge > 99 ? "99+" : badge}</span>
+          </span>
+        )}
         {hint && <span className="text-xs text-faint">{hint}</span>}
       </button>
       {actions && (

@@ -2,7 +2,10 @@ package main
 
 import (
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log"
 	"math"
 	"net/http"
@@ -112,9 +115,17 @@ func (s *Server) handleChannels(c *gin.Context) {
 		        (SELECT COUNT(*) FROM messages m
 		         WHERE m.channel_id = c.id AND m.thread_root_id IS NULL AND m.user_id != ?
 		           AND m.id > COALESCE((SELECT r.last_read_message_id FROM read_state r
-		                                WHERE r.user_id = ? AND r.channel_id = c.id), 0))
+		                                WHERE r.user_id = ? AND r.channel_id = c.id), 0)),
+		        CASE WHEN c.type = 'dm' THEN
+		          (SELECT COUNT(*) FROM messages m
+		           WHERE m.channel_id = c.id AND m.thread_root_id IS NOT NULL AND m.user_id != ?
+		             AND m.id > COALESCE((SELECT tr.last_read_message_id FROM thread_read_state tr
+		                                  WHERE tr.user_id = ? AND tr.thread_root_id = m.thread_root_id), 0))
+		        ELSE 0 END,
+		        (SELECT COUNT(*) FROM mentions n JOIN messages m ON m.id = n.message_id
+		         WHERE n.user_id = ? AND m.channel_id = c.id AND `+mentionUnread+` AND `+mentionUnmuted+`)
 		 FROM channels c ORDER BY c.position, c.id`,
-		user.ID, user.ID,
+		user.ID, user.ID, user.ID, user.ID, user.ID,
 	)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
@@ -124,9 +135,17 @@ func (s *Server) handleChannels(c *gin.Context) {
 	all := []Channel{}
 	for rows.Next() {
 		var ch Channel
-		if err := rows.Scan(&ch.ID, &ch.Type, &ch.Name, &ch.Topic, &ch.Position, &ch.Permanent, &ch.Unread); err != nil {
+		var topUnread, threadUnread, unreadMentions int
+		if err := rows.Scan(&ch.ID, &ch.Type, &ch.Name, &ch.Topic, &ch.Position, &ch.Permanent, &topUnread, &threadUnread, &unreadMentions); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 			return
+		}
+		ch.Unread = intPtr(topUnread + threadUnread)
+		if threadUnread > 0 {
+			ch.UnreadThreads = intPtr(threadUnread)
+		}
+		if unreadMentions > 0 {
+			ch.UnreadMentions = intPtr(unreadMentions)
 		}
 		all = append(all, ch)
 	}
@@ -146,24 +165,75 @@ func (s *Server) handleChannels(c *gin.Context) {
 	c.JSON(http.StatusOK, channels)
 }
 
+type readRequest struct {
+	LastReadMessageID int64 `json:"lastReadMessageId"`
+}
+
+func decodeOptionalReadRequest(c *gin.Context) (int64, bool) {
+	if c.Request.Body == nil {
+		return 0, true
+	}
+	var req readRequest
+	err := json.NewDecoder(c.Request.Body).Decode(&req)
+	if errors.Is(err, io.EOF) {
+		return 0, true
+	}
+	if err != nil || req.LastReadMessageID < 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		return 0, false
+	}
+	return req.LastReadMessageID, true
+}
+
 func (s *Server) handleMarkRead(c *gin.Context) {
 	channelID, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad channel"})
 		return
 	}
+	requested, ok := decodeOptionalReadRequest(c)
+	if !ok {
+		return
+	}
 	user := c.MustGet("user").(User)
 	if !s.checkTextOrDM(c, channelID, user.ID) {
 		return
 	}
-	var lastID int64
-	if err := s.db.QueryRow(
-		`SELECT COALESCE(MAX(id), 0) FROM messages WHERE channel_id = ?`, channelID,
-	).Scan(&lastID); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
-		return
+	var target int64
+	if requested > 0 {
+		var msgChannelID, msgThreadRootID int64
+		err := s.db.QueryRow(
+			`SELECT channel_id, COALESCE(thread_root_id, 0) FROM messages WHERE id = ?`,
+			requested,
+		).Scan(&msgChannelID, &msgThreadRootID)
+		switch {
+		case err == nil:
+			if msgChannelID != channelID || msgThreadRootID != 0 {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "message not in channel"})
+				return
+			}
+			target = requested
+		case errors.Is(err, sql.ErrNoRows):
+			if err := s.db.QueryRow(
+				`SELECT COALESCE(MAX(id), 0) FROM messages WHERE channel_id = ? AND thread_root_id IS NULL AND id <= ?`,
+				channelID, requested,
+			).Scan(&target); err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+				return
+			}
+		default:
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+			return
+		}
+	} else {
+		if err := s.db.QueryRow(
+			`SELECT COALESCE(MAX(id), 0) FROM messages WHERE channel_id = ? AND thread_root_id IS NULL`, channelID,
+		).Scan(&target); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+			return
+		}
 	}
-	if err := s.advanceRead(user.ID, channelID, lastID); err != nil {
+	if err := s.advanceRead(user.ID, channelID, target); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
 	}
@@ -174,7 +244,12 @@ func (s *Server) advanceRead(userID, channelID, msgID int64) error {
 	if msgID == 0 {
 		return nil
 	}
-	res, err := s.db.Exec(
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(
 		`INSERT INTO read_state (user_id, channel_id, last_read_message_id, updated_at)
 		 VALUES (?, ?, ?, ?)
 		 ON CONFLICT(user_id, channel_id) DO UPDATE SET
@@ -186,11 +261,80 @@ func (s *Server) advanceRead(userID, channelID, msgID int64) error {
 	if err != nil {
 		return err
 	}
-	n, err := res.RowsAffected()
-	if err != nil || n == 0 {
+	readRows, err := res.RowsAffected()
+	if err != nil {
 		return err
 	}
-	s.hub.sendTo(event{Type: "read_state", ChannelID: channelID, LastReadMessageID: msgID}, userID)
+	mres, err := tx.Exec(
+		`UPDATE mentions SET unread = 0
+		 WHERE user_id = ? AND unread = 1
+		   AND message_id IN (SELECT id FROM messages WHERE channel_id = ? AND thread_root_id IS NULL AND id <= ?)`,
+		userID, channelID, msgID,
+	)
+	if err != nil {
+		return err
+	}
+	mentionRows, err := mres.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if readRows > 0 {
+		s.hub.sendTo(event{Type: "read_state", ChannelID: channelID, LastReadMessageID: msgID}, userID)
+	} else if mentionRows > 0 {
+		s.hub.sendTo(event{Type: "mentions"}, userID)
+	}
+	return nil
+}
+
+func (s *Server) advanceThreadRead(userID, channelID, rootID, msgID int64) error {
+	if msgID == 0 {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(
+		`INSERT INTO thread_read_state (user_id, thread_root_id, last_read_message_id, updated_at)
+		 VALUES (?, ?, ?, ?)
+		 ON CONFLICT(user_id, thread_root_id) DO UPDATE SET
+		   last_read_message_id = excluded.last_read_message_id,
+		   updated_at = excluded.updated_at
+		 WHERE excluded.last_read_message_id > thread_read_state.last_read_message_id`,
+		userID, rootID, msgID, time.Now().Unix(),
+	)
+	if err != nil {
+		return err
+	}
+	readRows, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	mres, err := tx.Exec(
+		`UPDATE mentions SET unread = 0
+		 WHERE user_id = ? AND unread = 1
+		   AND message_id IN (SELECT id FROM messages WHERE thread_root_id = ? AND id <= ?)`,
+		userID, rootID, msgID,
+	)
+	if err != nil {
+		return err
+	}
+	mentionRows, err := mres.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if readRows > 0 {
+		s.hub.sendTo(event{Type: "read_state", ChannelID: channelID, ThreadRootID: rootID, LastReadMessageID: msgID}, userID)
+	} else if mentionRows > 0 {
+		s.hub.sendTo(event{Type: "mentions"}, userID)
+	}
 	return nil
 }
 
@@ -357,14 +501,33 @@ func (s *Server) handleOpenDM(c *gin.Context) {
 		return
 	}
 	name := dmName(user.ID, peerID)
-	s.db.Exec(
+	res, err := s.db.Exec(
 		`INSERT OR IGNORE INTO channels (type, name, position, created_at) VALUES ('dm', ?, 0, ?)`,
 		name, time.Now().Unix(),
 	)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+		return
+	}
+	created := false
+	if n, err := res.RowsAffected(); err == nil && n > 0 {
+		created = true
+	}
 	var ch Channel
 	if err := s.db.QueryRow(`SELECT id, type, position FROM channels WHERE type = 'dm' AND name = ?`, name).Scan(&ch.ID, &ch.Type, &ch.Position); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
+	}
+	if created {
+		names := s.usernames()
+		users := []int64{user.ID}
+		if peerID != user.ID {
+			users = append(users, peerID)
+		}
+		for _, uid := range users {
+			viewerCh := chatFor(Channel{ID: ch.ID, Type: ch.Type, Position: ch.Position}, []int64{user.ID, peerID}, uid, names)
+			s.hub.sendTo(event{Type: "channel", Channel: &viewerCh}, uid)
+		}
 	}
 	ch.Name = peerName
 	c.JSON(http.StatusOK, ch)
@@ -421,7 +584,7 @@ func (s *Server) checkTextOrDM(c *gin.Context, channelID, userID int64) bool {
 	return false
 }
 
-func (s *Server) checkOwnMessage(c *gin.Context, msgID, userID int64) bool {
+func (s *Server) checkOwnMessage(c *gin.Context, msgID, userID int64) (int64, bool) {
 	var channelID int64
 	err := s.db.QueryRow(`SELECT channel_id FROM messages WHERE id = ? AND user_id = ?`, msgID, userID).Scan(&channelID)
 	switch {
@@ -430,9 +593,11 @@ func (s *Server) checkOwnMessage(c *gin.Context, msgID, userID int64) bool {
 	case err != nil:
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 	default:
-		return s.checkTextOrDM(c, channelID, userID)
+		if s.checkTextOrDM(c, channelID, userID) {
+			return channelID, true
+		}
 	}
-	return false
+	return 0, false
 }
 
 const messagePage = 100
@@ -748,7 +913,14 @@ func (s *Server) handleSendMessage(c *gin.Context) {
 		replyToArg = req.ReplyToID
 	}
 	now := time.Now().Unix()
-	res, err := s.db.Exec(
+	newKinds := s.mentionKinds(Message{ChannelID: channelID, UserID: user.ID, Body: body})
+	tx, err := s.db.Begin()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+		return
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(
 		`INSERT INTO messages (channel_id, user_id, body, created_at, reply_to_id, thread_root_id) VALUES (?, ?, ?, ?, ?, ?)`,
 		channelID, user.ID, body, now, replyToArg, rootArg,
 	)
@@ -757,6 +929,15 @@ func (s *Server) handleSendMessage(c *gin.Context) {
 		return
 	}
 	id, _ := res.LastInsertId()
+	mentioned, err := recordMentionsTx(tx, channelID, id, newKinds)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+		return
+	}
 	msg := Message{
 		ID:           id,
 		ChannelID:    channelID,
@@ -768,14 +949,17 @@ func (s *Server) handleSendMessage(c *gin.Context) {
 		ReplyTo:      s.loadReplyRef(req.ReplyToID),
 		ThreadRootID: req.ThreadRootID,
 	}
-	if err := s.recordMentions(msg); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
-		return
+	if len(mentioned) > 0 {
+		s.hub.sendTo(event{Type: "mentions"}, mentioned...)
 	}
 	s.notifyChannel(channelID, event{Type: "message", Message: &msg})
 	if req.ThreadRootID == 0 {
 		if err := s.advanceRead(user.ID, channelID, id); err != nil {
 			log.Printf("advance read state of user %d in channel %d: %v", user.ID, channelID, err)
+		}
+	} else {
+		if err := s.advanceThreadRead(user.ID, channelID, req.ThreadRootID, id); err != nil {
+			log.Printf("advance thread read state of user %d in thread %d: %v", user.ID, req.ThreadRootID, err)
 		}
 	}
 	s.previews.claim(id)
@@ -799,7 +983,8 @@ func (s *Server) handleEditMessage(c *gin.Context) {
 		return
 	}
 	user := c.MustGet("user").(User)
-	if !s.checkOwnMessage(c, msgID, user.ID) {
+	channelID, ok := s.checkOwnMessage(c, msgID, user.ID)
+	if !ok {
 		return
 	}
 	media, err := linkedMedia(s.db, `id = ?`, msgID)
@@ -808,8 +993,15 @@ func (s *Server) handleEditMessage(c *gin.Context) {
 		return
 	}
 	now := time.Now().Unix()
+	newKinds := s.mentionKinds(Message{ChannelID: channelID, UserID: user.ID, Body: body})
+	tx, err := s.db.Begin()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+		return
+	}
+	defer tx.Rollback()
 	var m Message
-	err = s.db.QueryRow(
+	err = tx.QueryRow(
 		`UPDATE messages SET body = ?, edited_at = ?
 		 WHERE id = ? AND user_id = ?
 		 RETURNING id, channel_id, user_id, body, created_at, edited_at, COALESCE(reply_to_id, 0), COALESCE(thread_root_id, 0)`,
@@ -823,11 +1015,16 @@ func (s *Server) handleEditMessage(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
 	}
-	s.removeOrphanedMedia(media)
-	if err := s.recordMentions(m); err != nil {
+	mentioned, err := recordMentionsTx(tx, m.ChannelID, m.ID, newKinds)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
 	}
+	if err := tx.Commit(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+		return
+	}
+	s.removeOrphanedMedia(media)
 	m.Username = user.Username
 	m.ReplyTo = s.loadReplyRef(m.ReplyToID)
 	m.Reactions = s.messageReactions(m.ID)
@@ -836,6 +1033,9 @@ func (s *Server) handleEditMessage(c *gin.Context) {
 		one := []Message{m}
 		s.attachThreadSummaries(one)
 		m = one[0]
+	}
+	if len(mentioned) > 0 {
+		s.hub.sendTo(event{Type: "mentions"}, mentioned...)
 	}
 	s.notifyChannel(m.ChannelID, event{Type: "message_edit", Message: &m})
 	go s.refreshPreview(m.ID)
@@ -911,12 +1111,7 @@ func (s *Server) handleDeleteMessage(c *gin.Context) {
 		return
 	}
 	user := c.MustGet("user").(User)
-	if !s.checkOwnMessage(c, msgID, user.ID) {
-		return
-	}
-	mentioned, err := s.mentionedUsers(msgID)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+	if _, ok := s.checkOwnMessage(c, msgID, user.ID); !ok {
 		return
 	}
 	tx, err := s.db.Begin()
@@ -925,6 +1120,31 @@ func (s *Server) handleDeleteMessage(c *gin.Context) {
 		return
 	}
 	defer tx.Rollback()
+	rows, err := tx.Query(
+		`SELECT DISTINCT user_id FROM mentions
+		 WHERE message_id = ?1 OR message_id IN (SELECT id FROM messages WHERE thread_root_id = ?1)`,
+		msgID,
+	)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+		return
+	}
+	mentioned := []int64{}
+	for rows.Next() {
+		var uid int64
+		if err := rows.Scan(&uid); err != nil {
+			rows.Close()
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+			return
+		}
+		mentioned = append(mentioned, uid)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+		return
+	}
+	rows.Close()
 	media, err := linkedMedia(tx, `id = ?1 OR thread_root_id = ?1`, msgID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
@@ -953,6 +1173,8 @@ func (s *Server) handleDeleteMessage(c *gin.Context) {
 	}
 	s.removeOrphanedMedia(media)
 	s.notifyChannel(m.ChannelID, event{Type: "message_delete", Message: &m})
-	s.hub.sendTo(event{Type: "mentions"}, mentioned...)
+	if len(mentioned) > 0 {
+		s.hub.sendTo(event{Type: "mentions"}, mentioned...)
+	}
 	c.Status(http.StatusNoContent)
 }

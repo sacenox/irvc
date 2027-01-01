@@ -174,10 +174,10 @@ func TestGroupAddMember(t *testing.T) {
 	if ev := string(<-dan.send); !strings.Contains(ev, `"name":"ana, bob, cat"`) {
 		t.Fatalf("dan got %s", ev)
 	}
-	if got := s.listed(t, r, "dan", ch.ID); got == nil || got.Unread != 0 {
+	if got := s.listed(t, r, "dan", ch.ID); got == nil || got.unreadCount() != 0 {
 		t.Fatalf("history must start as read for a new member: %+v", got)
 	}
-	if got := s.listed(t, r, "bob", ch.ID); got == nil || got.Unread != 1 {
+	if got := s.listed(t, r, "bob", ch.ID); got == nil || got.unreadCount() != 1 {
 		t.Fatalf("bob has not read it: %+v", got)
 	}
 	body := s.want(t, r, 200, "dan", "GET", fmt.Sprintf("/api/channels/%d/messages", ch.ID), "")
@@ -185,8 +185,8 @@ func TestGroupAddMember(t *testing.T) {
 		t.Fatalf("a new member must see the whole history: %s", body)
 	}
 	s.send(t, r, "ana", ch.ID, "after dan")
-	if got := s.listed(t, r, "dan", ch.ID); got.Unread != 1 {
-		t.Fatalf("dan unread = %d, want 1", got.Unread)
+	if got := s.listed(t, r, "dan", ch.ID); got.unreadCount() != 1 {
+		t.Fatalf("dan unread = %d, want 1", got.unreadCount())
 	}
 }
 
@@ -244,7 +244,7 @@ func TestDMStaysPrivate(t *testing.T) {
 	json.Unmarshal(s.want(t, r, 200, "ana", "POST", "/api/dms/2", ""), &dm)
 	msg := s.send(t, r, "ana", dm.ID, "hello")
 	channel := fmt.Sprintf("/api/channels/%d", dm.ID)
-	if got := s.listed(t, r, "bob", dm.ID); got == nil || got.Name != "ana" || got.Unread != 1 {
+	if got := s.listed(t, r, "bob", dm.ID); got == nil || got.Name != "ana" || got.unreadCount() != 1 {
 		t.Fatalf("bob sees %+v", got)
 	}
 	if s.listed(t, r, "cat", dm.ID) != nil {
