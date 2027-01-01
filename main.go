@@ -281,6 +281,7 @@ func (s *Server) registerAPIRoutes(api *gin.RouterGroup) {
 	authed.POST("/channels/:id/messages", s.handleSendMessage)
 	authed.GET("/channels/:id/threads", s.handleChannelThreads)
 	authed.GET("/messages/:id/thread", s.handleThread)
+	authed.POST("/messages/:id/thread/read", s.handleMarkThreadRead)
 	authed.POST("/channels/:id/read", s.handleMarkRead)
 	authed.GET("/channels/:id/pins", s.handlePins)
 	authed.GET("/mentions", s.handleMentions)

@@ -138,7 +138,7 @@ func TestMentionRead(t *testing.T) {
 	s, r, general := mentionServer(t)
 	s.send(t, r, "ana", general, "@bob hi")
 	list := s.mentions(t, r, "bob", "")
-	if !list.Mentions[0].Unread || fmt.Sprint(list.Unread) != fmt.Sprintf("[{%d direct 1}]", general) {
+	if !list.Mentions[0].Unread || fmt.Sprint(list.Unread) != fmt.Sprintf("[{%d 0 direct 1}]", general) {
 		t.Fatalf("before reading: %+v", list)
 	}
 	s.want(t, r, 204, "bob", "POST", fmt.Sprintf("/api/channels/%d/read", general), "")

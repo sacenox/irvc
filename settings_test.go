@@ -247,8 +247,8 @@ func TestUserScopedFanOut(t *testing.T) {
 	if got := ofType(events(t, other), "read_state"); len(got) != 0 {
 		t.Fatalf("bob got ana's read state %+v", got)
 	}
-	if ch := s.listed(t, r, "ana", general); ch.Unread != 0 {
-		t.Fatalf("ana unread %d", ch.Unread)
+	if ch := s.listed(t, r, "ana", general); ch.unreadCount() != 0 {
+		t.Fatalf("ana unread %d", ch.unreadCount())
 	}
 	drain(laptop)
 

@@ -18,17 +18,18 @@ import (
 )
 
 type event struct {
-	Type      string                     `json:"type"`
-	Message   *Message                   `json:"message,omitempty"`
-	Users     []string                   `json:"users,omitempty"`
-	Roster    []userSummary              `json:"roster,omitempty"`
-	Voice     map[string][]VoiceOccupant `json:"voice,omitempty"`
-	Channel   *Channel                   `json:"channel,omitempty"`
-	ChannelID int64                      `json:"channelId,omitempty"`
-	Username  string                     `json:"username,omitempty"`
-	Emoji     *CustomEmoji               `json:"emoji,omitempty"`
-	EmojiName string                     `json:"emojiName,omitempty"`
-	Build     string                     `json:"build,omitempty"`
+	Type         string                     `json:"type"`
+	Message      *Message                   `json:"message,omitempty"`
+	Users        []string                   `json:"users,omitempty"`
+	Roster       []userSummary              `json:"roster,omitempty"`
+	Voice        map[string][]VoiceOccupant `json:"voice,omitempty"`
+	Channel      *Channel                   `json:"channel,omitempty"`
+	ChannelID    int64                      `json:"channelId,omitempty"`
+	ThreadRootID int64                      `json:"threadRootId,omitempty"`
+	Username     string                     `json:"username,omitempty"`
+	Emoji        *CustomEmoji               `json:"emoji,omitempty"`
+	EmojiName    string                     `json:"emojiName,omitempty"`
+	Build        string                     `json:"build,omitempty"`
 
 	LastReadMessageID int64      `json:"lastReadMessageId,omitempty"`
 	Prefs             *userPrefs `json:"prefs,omitempty"`
@@ -94,18 +95,57 @@ func (h *hub) register(c *client) {
 	h.broadcastPresence()
 }
 
-func (h *hub) unregister(c *client) {
-	h.mu.Lock()
-	if set, ok := h.clients[c.userID]; ok {
-		delete(set, c)
-		if len(set) == 0 {
-			delete(h.clients, c.userID)
-		}
+func (h *hub) removeLocked(c *client) bool {
+	set, ok := h.clients[c.userID]
+	if !ok || !set[c] {
+		return false
+	}
+	delete(set, c)
+	if len(set) == 0 {
+		delete(h.clients, c.userID)
 	}
 	h.clearVoiceLocked(c)
-	h.mu.Unlock()
-	close(c.send)
+	if c.send != nil {
+		close(c.send)
+	}
+	return true
+}
+
+func (h *hub) enqueueLocked(c *client, data []byte, dropped *[]*client) {
+	if c.send == nil {
+		return
+	}
+	select {
+	case c.send <- data:
+	default:
+		if h.removeLocked(c) {
+			*dropped = append(*dropped, c)
+		}
+	}
+}
+
+func (h *hub) closeDropped(dropped []*client) {
+	if len(dropped) == 0 {
+		return
+	}
+	for _, c := range dropped {
+		if c.conn != nil {
+			_ = c.conn.Close()
+		}
+	}
 	h.broadcastPresence()
+}
+
+func (h *hub) unregister(c *client) {
+	h.mu.Lock()
+	removed := h.removeLocked(c)
+	h.mu.Unlock()
+	if c.conn != nil {
+		_ = c.conn.Close()
+	}
+	if removed {
+		h.broadcastPresence()
+	}
 }
 
 func (h *hub) disconnect(match func(*client) bool) {
@@ -113,7 +153,7 @@ func (h *hub) disconnect(match func(*client) bool) {
 	defer h.mu.Unlock()
 	for _, set := range h.clients {
 		for c := range set {
-			if match(c) {
+			if match(c) && c.conn != nil {
 				c.conn.Close()
 			}
 		}
@@ -201,33 +241,53 @@ func (h *hub) broadcast(ev event) {
 	if err != nil {
 		return
 	}
+	var dropped []*client
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	for _, set := range h.clients {
 		for c := range set {
-			select {
-			case c.send <- data:
-			default:
-			}
+			h.enqueueLocked(c, data, &dropped)
 		}
 	}
+	h.mu.Unlock()
+	h.closeDropped(dropped)
 }
 
 func (h *hub) sendTo(ev event, userIDs ...int64) {
+	if len(userIDs) == 0 {
+		return
+	}
 	data, err := json.Marshal(ev)
 	if err != nil {
 		return
 	}
+	var dropped []*client
+	seen := make(map[int64]bool, len(userIDs))
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	for _, uid := range userIDs {
+		if seen[uid] {
+			continue
+		}
+		seen[uid] = true
 		for c := range h.clients[uid] {
-			select {
-			case c.send <- data:
-			default:
-			}
+			h.enqueueLocked(c, data, &dropped)
 		}
 	}
+	h.mu.Unlock()
+	h.closeDropped(dropped)
+}
+
+func (h *hub) sendClient(c *client, ev event) {
+	data, err := json.Marshal(ev)
+	if err != nil {
+		return
+	}
+	var dropped []*client
+	h.mu.Lock()
+	if set, ok := h.clients[c.userID]; ok && set[c] {
+		h.enqueueLocked(c, data, &dropped)
+	}
+	h.mu.Unlock()
+	h.closeDropped(dropped)
 }
 
 func (h *hub) syncInactive(now time.Time) (int64, error) {
@@ -413,10 +473,7 @@ const (
 )
 
 func (c *client) readPump() {
-	defer func() {
-		c.hub.unregister(c)
-		c.conn.Close()
-	}()
+	defer c.hub.unregister(c)
 	c.conn.SetReadLimit(4096)
 	c.conn.SetReadDeadline(time.Now().Add(pongWait))
 	c.conn.SetPongHandler(func(string) error {
@@ -439,19 +496,17 @@ func (c *client) readPump() {
 		case "typing":
 			c.hub.typing(c, in.ChannelID)
 		case "ping":
-			if data, err := json.Marshal(event{Type: "pong", Build: c.hub.buildID()}); err == nil {
-				select {
-				case c.send <- data:
-				default:
-				}
-			}
+			c.hub.sendClient(c, event{Type: "pong", Build: c.hub.buildID()})
 		}
 	}
 }
 
 func (c *client) writePump() {
 	ticker := time.NewTicker(pingPeriod)
-	defer ticker.Stop()
+	defer func() {
+		ticker.Stop()
+		c.hub.unregister(c)
+	}()
 	for {
 		select {
 		case data, ok := <-c.send:

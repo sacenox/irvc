@@ -398,6 +398,15 @@ func (s *Server) handleClaim(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
 	}
+	if _, err := tx.Exec(
+		`INSERT INTO read_state (user_id, channel_id, last_read_message_id, updated_at)
+		 SELECT ?, c.id, COALESCE((SELECT MAX(m.id) FROM messages m WHERE m.channel_id = c.id AND m.thread_root_id IS NULL), 0), ?
+		 FROM channels c WHERE c.type = 'text'`,
+		userID, now,
+	); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+		return
+	}
 	if err := tx.Commit(); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
