@@ -540,3 +540,110 @@ func TestMentionParserMarkdownAndURLs(t *testing.T) {
 		}
 	}
 }
+
+func TestReadEndpointsRejectForeignIDsAndClampDeleted(t *testing.T) {
+	s, r, general := notificationServer(t)
+	s.want(t, r, 200, "ana", "POST", "/api/channels", `{"type":"text","name":"other"}`)
+	other := s.channelID(t, "other")
+
+	gRoot1 := s.send(t, r, "ana", general, "general root 1")
+	gReply1 := s.sendThreadReply(t, r, "ana", general, gRoot1, "general reply 1")
+	gRoot2 := s.send(t, r, "ana", general, "general root 2")
+	gReply2 := s.sendThreadReply(t, r, "ana", general, gRoot2, "general reply 2")
+	oMsg := s.send(t, r, "ana", other, "other channel msg")
+
+	s.want(t, r, 400, "bob", "POST", fmt.Sprintf("/api/channels/%d/read", general), fmt.Sprintf(`{"lastReadMessageId":%d}`, oMsg))
+	s.want(t, r, 400, "bob", "POST", fmt.Sprintf("/api/channels/%d/read", general), fmt.Sprintf(`{"lastReadMessageId":%d}`, gReply1))
+	if n := s.count(t, `SELECT COUNT(*) FROM read_state WHERE user_id = 2 AND channel_id = ?`, general); n != 0 {
+		t.Fatalf("invalid channel read mutated read_state: %d rows", n)
+	}
+
+	s.want(t, r, 400, "bob", "POST", fmt.Sprintf("/api/messages/%d/thread/read", gRoot1), fmt.Sprintf(`{"lastReadMessageId":%d}`, gRoot1))
+	s.want(t, r, 400, "bob", "POST", fmt.Sprintf("/api/messages/%d/thread/read", gRoot1), fmt.Sprintf(`{"lastReadMessageId":%d}`, gReply2))
+	s.want(t, r, 400, "bob", "POST", fmt.Sprintf("/api/messages/%d/thread/read", gRoot1), fmt.Sprintf(`{"lastReadMessageId":%d}`, oMsg))
+	if n := s.count(t, `SELECT COUNT(*) FROM thread_read_state WHERE user_id = 2 AND thread_root_id = ?`, gRoot1); n != 0 {
+		t.Fatalf("invalid thread read mutated thread_read_state: %d rows", n)
+	}
+
+	gTop3 := s.send(t, r, "ana", general, "to be deleted")
+	s.want(t, r, 204, "ana", "DELETE", fmt.Sprintf("/api/messages/%d", gTop3), "")
+	s.want(t, r, 204, "bob", "POST", fmt.Sprintf("/api/channels/%d/read", general), fmt.Sprintf(`{"lastReadMessageId":%d}`, gTop3))
+	var chCursor int64
+	if err := s.db.QueryRow(`SELECT last_read_message_id FROM read_state WHERE user_id = 2 AND channel_id = ?`, general).Scan(&chCursor); err != nil {
+		t.Fatal(err)
+	}
+	if chCursor != gRoot2 {
+		t.Fatalf("channel cursor after deleted-id read = %d, want %d", chCursor, gRoot2)
+	}
+	s.want(t, r, 204, "bob", "POST", fmt.Sprintf("/api/channels/%d/read", general), fmt.Sprintf(`{"lastReadMessageId":%d}`, gRoot1))
+	if err := s.db.QueryRow(`SELECT last_read_message_id FROM read_state WHERE user_id = 2 AND channel_id = ?`, general).Scan(&chCursor); err != nil {
+		t.Fatal(err)
+	}
+	if chCursor != gRoot2 {
+		t.Fatalf("channel cursor regressed from %d to %d", gRoot2, chCursor)
+	}
+
+	gReplyDel := s.sendThreadReply(t, r, "ana", general, gRoot1, "reply to delete")
+	s.want(t, r, 204, "ana", "DELETE", fmt.Sprintf("/api/messages/%d", gReplyDel), "")
+	s.want(t, r, 204, "bob", "POST", fmt.Sprintf("/api/messages/%d/thread/read", gRoot1), fmt.Sprintf(`{"lastReadMessageId":%d}`, gReplyDel))
+	var trCursor int64
+	if err := s.db.QueryRow(`SELECT last_read_message_id FROM thread_read_state WHERE user_id = 2 AND thread_root_id = ?`, gRoot1).Scan(&trCursor); err != nil {
+		t.Fatal(err)
+	}
+	if trCursor != gReply1 {
+		t.Fatalf("thread cursor after deleted-reply read = %d, want %d", trCursor, gReply1)
+	}
+}
+
+func TestEditMentionUpgradeMarksUnread(t *testing.T) {
+	s, r, general := notificationServer(t)
+	s.setOnline(2)
+	s.prefs(t, r, "bob", "PATCH", fmt.Sprintf("/api/channels/%d/prefs", general), `{"muteEveryone":true}`)
+
+	m1 := s.send(t, r, "ana", general, "@everyone muted announcement")
+	s.want(t, r, 204, "bob", "POST", fmt.Sprintf("/api/channels/%d/read", general), "")
+	if len(s.mentions(t, r, "bob", "").Unread) != 0 {
+		t.Fatal("expected 0 unread mentions before edit")
+	}
+	s.want(t, r, 200, "ana", "PATCH", fmt.Sprintf("/api/messages/%d", m1), `{"body":"@everyone muted announcement @bob"}`)
+	list := s.mentions(t, r, "bob", "")
+	if len(list.Unread) != 1 || list.Unread[0].Kind != "direct" || !list.Mentions[0].Unread {
+		t.Fatalf("upgrading muted @everyone to direct @bob must mark unread: %+v", list)
+	}
+	s.want(t, r, 204, "bob", "POST", fmt.Sprintf("/api/channels/%d/read", general), "")
+
+	m2 := s.send(t, r, "ana", general, "@everyone another muted note")
+	s.want(t, r, 204, "bob", "POST", fmt.Sprintf("/api/channels/%d/read", general), "")
+	s.want(t, r, 200, "ana", "PATCH", fmt.Sprintf("/api/messages/%d", m2), `{"body":"@here live note"}`)
+	list = s.mentions(t, r, "bob", "")
+	if len(list.Unread) != 1 || list.Unread[0].Kind != "here" || !list.Mentions[0].Unread {
+		t.Fatalf("upgrading muted @everyone to unmuted @here must mark unread: %+v", list)
+	}
+	s.want(t, r, 204, "bob", "POST", fmt.Sprintf("/api/channels/%d/read", general), "")
+
+	m3 := s.send(t, r, "ana", general, "@bob direct ping")
+	s.want(t, r, 204, "bob", "POST", fmt.Sprintf("/api/channels/%d/read", general), "")
+	s.want(t, r, 200, "ana", "PATCH", fmt.Sprintf("/api/messages/%d", m3), `{"body":"@here general ping"}`)
+	if len(s.mentions(t, r, "bob", "").Unread) != 0 {
+		t.Fatalf("downgrading read direct mention must preserve read state: %+v", s.mentions(t, r, "bob", "").Unread)
+	}
+}
+
+func TestWSSetVoiceIgnoresUnregisteredClient(t *testing.T) {
+	s, _, _ := notificationServer(t)
+	var voiceID int64
+	if err := s.db.QueryRow(`SELECT id FROM channels WHERE type = 'voice' LIMIT 1`).Scan(&voiceID); err != nil {
+		t.Fatal(err)
+	}
+	cl := &client{hub: s.hub, userID: 2, username: "bob", send: make(chan []byte, 1)}
+	s.hub.register(cl)
+	s.hub.unregister(cl)
+
+	s.hub.joinVoice(cl, voiceID, false, false)
+	if s.hub.voiceOccupied(voiceID) {
+		t.Fatal("unregistered client leaked into hub.voice")
+	}
+	if len(s.hub.voiceUsers()) != 0 {
+		t.Fatalf("unexpected voiceUsers after unregistered joinVoice: %+v", s.hub.voiceUsers())
+	}
+}

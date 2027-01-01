@@ -180,15 +180,41 @@ const readChannel = (page: MentionPage, channelId: number | null): MentionPage =
   };
 };
 
-const readThread = (page: MentionPage, threadRootId: number | null): MentionPage => {
+const readThread = (
+  page: MentionPage,
+  threadRootId: number | null,
+  upToId?: number,
+): MentionPage => {
   if (threadRootId === null) return page;
-  return {
-    ...page,
-    mentions: page.mentions.map((n) =>
-      n.message.threadRootId === threadRootId ? { ...n, unread: false } : n,
-    ),
-    unread: page.unread.filter((u) => u.threadRootId !== threadRootId),
-  };
+  const cleared = new Map<string, number>();
+  const mentions = page.mentions.map((n) => {
+    if (
+      n.message.threadRootId === threadRootId &&
+      (upToId === undefined || n.message.id <= upToId)
+    ) {
+      if (n.unread) {
+        const key = `${n.channel.id}:${n.kind}`;
+        cleared.set(key, (cleared.get(key) ?? 0) + 1);
+      }
+      return { ...n, unread: false };
+    }
+    return n;
+  });
+  if (upToId === undefined) {
+    return {
+      ...page,
+      mentions,
+      unread: page.unread.filter((u) => u.threadRootId !== threadRootId),
+    };
+  }
+  const unread = page.unread
+    .map((u) => {
+      if (u.threadRootId !== threadRootId) return u;
+      const dec = cleared.get(`${u.channelId}:${u.kind}`) ?? 0;
+      return dec > 0 ? { ...u, count: Math.max(0, u.count - dec) } : u;
+    })
+    .filter((u) => u.count > 0);
+  return { ...page, mentions, unread };
 };
 
 export function useMentions(
@@ -218,7 +244,7 @@ export function useMentions(
   );
 
   const markThreadRead = useCallback(
-    (threadRootId: number) => setPage((p) => readThread(p, threadRootId)),
+    (threadRootId: number, upToId?: number) => setPage((p) => readThread(p, threadRootId, upToId)),
     [],
   );
 

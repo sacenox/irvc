@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"errors"
 	"math"
 	"net/http"
 	"strconv"
@@ -228,7 +229,25 @@ func (s *Server) mentionKinds(m Message) map[int64]string {
 	return kinds
 }
 
-func recordMentionsTx(tx *sql.Tx, msgID int64, newKinds map[int64]string) ([]int64, error) {
+func isMentionKindMutedTx(tx *sql.Tx, userID, channelID int64, kind string) (bool, error) {
+	if kind != "everyone" && kind != "here" {
+		return false, nil
+	}
+	var muteEveryone, muteHere int
+	err := tx.QueryRow(
+		`SELECT mute_everyone, mute_here FROM channel_prefs WHERE user_id = ? AND channel_id = ?`,
+		userID, channelID,
+	).Scan(&muteEveryone, &muteHere)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return (kind == "everyone" && muteEveryone != 0) || (kind == "here" && muteHere != 0), nil
+}
+
+func recordMentionsTx(tx *sql.Tx, channelID, msgID int64, newKinds map[int64]string) ([]int64, error) {
 	rows, err := tx.Query(`SELECT user_id, kind, unread FROM mentions WHERE message_id = ?`, msgID)
 	if err != nil {
 		return nil, err
@@ -261,8 +280,26 @@ func recordMentionsTx(tx *sql.Tx, msgID int64, newKinds map[int64]string) ([]int
 				return nil, err
 			}
 		} else if existing[uid].kind != newKind {
-			if _, err := tx.Exec(`UPDATE mentions SET kind = ? WHERE message_id = ? AND user_id = ?`, newKind, msgID, uid); err != nil {
-				return nil, err
+			markUnread := newKind == "direct"
+			if !markUnread {
+				prevMuted, err := isMentionKindMutedTx(tx, uid, channelID, existing[uid].kind)
+				if err != nil {
+					return nil, err
+				}
+				nextMuted, err := isMentionKindMutedTx(tx, uid, channelID, newKind)
+				if err != nil {
+					return nil, err
+				}
+				markUnread = prevMuted && !nextMuted
+			}
+			if markUnread {
+				if _, err := tx.Exec(`UPDATE mentions SET kind = ?, unread = 1 WHERE message_id = ? AND user_id = ?`, newKind, msgID, uid); err != nil {
+					return nil, err
+				}
+			} else {
+				if _, err := tx.Exec(`UPDATE mentions SET kind = ? WHERE message_id = ? AND user_id = ?`, newKind, msgID, uid); err != nil {
+					return nil, err
+				}
 			}
 		}
 	}

@@ -175,6 +175,10 @@ func (h *hub) clearVoiceLocked(c *client) {
 
 func (h *hub) setVoice(c *client, channelID int64, muted, deafened bool) {
 	h.mu.Lock()
+	if set := h.clients[c.userID]; set == nil || !set[c] {
+		h.mu.Unlock()
+		return
+	}
 	h.clearVoiceLocked(c)
 	c.voiceID = channelID
 	c.muted = muted

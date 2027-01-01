@@ -228,6 +228,8 @@ export default function Chat({
   const threadRef = useRef(thread);
   threadRef.current = thread;
   const threadReq = useRef(0);
+  const [loadingThread, setLoadingThread] = useState(false);
+  const pendingThreadJumpRead = useRef<{ rootId: number; messageId: number } | null>(null);
   const [threadFullView, setThreadFullView] = useState(false);
   const [threadReturn, setThreadReturn] = useState<"threads" | "channel-threads" | null>(null);
   const [threadWidth, setThreadWidth] = useState<number>(() => loadThreadWidth(threadWidthKey));
@@ -384,6 +386,7 @@ export default function Chat({
         explicitLastId && rendered
           ? Math.max(explicitLastId, rendered)
           : (explicitLastId ?? rendered);
+      if (!lastReadMessageId || lastReadMessageId <= 0) return;
       readMentions(id);
       const keepThreads = unreadThreadsRef.current[id] ?? 0;
       setUnread((u) => {
@@ -393,7 +396,6 @@ export default function Chat({
         else delete next[id];
         return next;
       });
-      if (!lastReadMessageId || lastReadMessageId <= 0) return;
       server
         .api(`/channels/${id}/read`, {
           method: "POST",
@@ -405,15 +407,16 @@ export default function Chat({
   );
 
   const markThreadRead = useCallback(
-    (rootId: number, explicitLastId?: number) => {
+    (rootId: number, explicitLastId?: number, exact = false) => {
       const replies = threadRef.current?.root.id === rootId ? threadRef.current.replies : [];
       const rendered = replies[replies.length - 1]?.id;
-      const lastReadMessageId =
-        explicitLastId && rendered
+      const lastReadMessageId = exact
+        ? explicitLastId
+        : explicitLastId && rendered
           ? Math.max(explicitLastId, rendered)
           : (explicitLastId ?? rendered);
       if (!lastReadMessageId || lastReadMessageId <= 0) return;
-      readThreadMentions(rootId);
+      readThreadMentions(rootId, exact ? lastReadMessageId : undefined);
       server
         .api(`/messages/${rootId}/thread/read`, {
           method: "POST",
@@ -442,6 +445,10 @@ export default function Chat({
         onChannels?.(cs);
         const current =
           document.visibilityState === "visible" && focusedRef.current ? readingId.current : null;
+        const currentHasMessages =
+          current !== null &&
+          feedRef.current.channelId === current &&
+          feedRef.current.messages.length > 0;
         const nextUnread: Record<number, number> = {};
         const nextThreads: Record<number, number> = {};
         let markCurrent = false;
@@ -450,7 +457,7 @@ export default function Chat({
           const threadsCount = c.unreadThreads ?? 0;
           const topCount = Math.max(0, total - threadsCount);
           if (threadsCount > 0) nextThreads[c.id] = threadsCount;
-          if (c.id === current) {
+          if (c.id === current && currentHasMessages) {
             if (threadsCount > 0) nextUnread[c.id] = threadsCount;
             if (topCount > 0) markCurrent = true;
           } else if (total > 0) {
@@ -639,10 +646,7 @@ export default function Chat({
             return t[msg.channelId] ? { ...t, [msg.channelId]: rest } : t;
           });
           if (!channelsRef.current.some((c) => c.id === msg.channelId)) {
-            server
-              .api<Channel[]>("/channels")
-              .then(setChannels)
-              .catch(() => {});
+            void fetchChannels(setChannels);
           }
           if (rootId > 0) {
             if (isReadingThread(rootId)) {
@@ -884,6 +888,7 @@ export default function Chat({
     focused &&
     view === "channel" &&
     !showingShare &&
+    !loadingThread &&
     !(thread && threadFullView) &&
     !mainCovered &&
     isChat(selected) &&
@@ -895,7 +900,7 @@ export default function Chat({
       ? selected.id
       : null;
   readingId.current = reading;
-  const readingThread =
+  const viewingThread =
     active &&
     visible &&
     focused &&
@@ -904,10 +909,11 @@ export default function Chat({
     !(!isDesktop && sidebarOpen) &&
     thread !== null &&
     isChat(selected) &&
-    thread.root.channelId === selected.id &&
-    threadScrolledUp !== thread.root.id
+    thread.root.channelId === selected.id
       ? thread.root.id
       : null;
+  const readingThread =
+    viewingThread !== null && threadScrolledUp !== viewingThread ? viewingThread : null;
   readingThreadId.current = readingThread;
 
   const channelTopMentions: Record<number, number> = {};
@@ -933,10 +939,11 @@ export default function Chat({
   for (const id of badgeIds) {
     const ch = channels.find((c) => c.id === id);
     const u = unread[id] ?? 0;
-    const totalM = channelMentions[id] ?? 0;
+    const thr = unreadThreads[id] ?? 0;
+    const top = Math.max(0, u - thr);
     const count =
       ch?.type === "dm"
-        ? Math.max(u, totalM)
+        ? Math.max(top, channelTopMentions[id] ?? 0) + Math.max(thr, channelThreadMentions[id] ?? 0)
         : Math.max(u, channelTopMentions[id] ?? 0) + (channelThreadMentions[id] ?? 0);
     if (count > 0) channelBadge[id] = count;
   }
@@ -1037,6 +1044,8 @@ export default function Chat({
       }
       if (thread) {
         threadReq.current++;
+        pendingThreadJumpRead.current = null;
+        setLoadingThread(false);
         setActiveAction(null);
         setThread(null);
         setThreadScrolledUp(null);
@@ -1059,6 +1068,8 @@ export default function Chat({
   useEffect(() => {
     selectedId.current = selected?.id ?? null;
     threadReq.current++;
+    pendingThreadJumpRead.current = null;
+    setLoadingThread(false);
     setEditing(null);
     setReplyTo(null);
     setThreadReplyTo(null);
@@ -1153,6 +1164,12 @@ export default function Chat({
         .catch(() => {});
       if (jump.threadRootId > 0) {
         const req = ++threadReq.current;
+        setLoadingThread(true);
+        setThreadFullView(Boolean(jump.fullView));
+        pendingThreadJumpRead.current =
+          jump.messageId !== jump.threadRootId
+            ? { rootId: jump.threadRootId, messageId: jump.messageId }
+            : null;
         server
           .api<ThreadResponse>(`/messages/${jump.threadRootId}/thread`)
           .then((data) => {
@@ -1168,7 +1185,16 @@ export default function Chat({
               flashHighlight(jump.threadRootId);
             }
           })
-          .catch((e: Error) => toast(e.message));
+          .catch((e: Error) => {
+            if (threadReq.current === req) {
+              pendingThreadJumpRead.current = null;
+              setThreadFullView(false);
+              toast(e.message);
+            }
+          })
+          .finally(() => {
+            if (threadReq.current === req) setLoadingThread(false);
+          });
       }
       return;
     }
@@ -1267,9 +1293,18 @@ export default function Chat({
     thread && thread.replies.length > 0 ? thread.replies[thread.replies.length - 1].id : 0;
   useEffect(() => {
     if (readingThread !== null && latestThreadReplyId > 0) {
+      if (pendingThreadJumpRead.current?.rootId === readingThread) {
+        pendingThreadJumpRead.current = null;
+      }
       markThreadRead(readingThread, latestThreadReplyId);
+      return;
     }
-  }, [readingThread, latestThreadReplyId, markThreadRead]);
+    const jumpRead = pendingThreadJumpRead.current;
+    if (jumpRead && viewingThread === jumpRead.rootId && latestThreadReplyId > 0) {
+      pendingThreadJumpRead.current = null;
+      markThreadRead(jumpRead.rootId, jumpRead.messageId, true);
+    }
+  }, [readingThread, viewingThread, latestThreadReplyId, markThreadRead]);
 
   function showShare(id: string) {
     setOpenShare(id);
@@ -1503,6 +1538,8 @@ export default function Chat({
 
   function closeThread() {
     threadReq.current++;
+    pendingThreadJumpRead.current = null;
+    setLoadingThread(false);
     setActiveAction(null);
     setThread(null);
     setThreadScrolledUp(null);
@@ -1524,9 +1561,12 @@ export default function Chat({
 
   async function openThread(m: Message) {
     const req = ++threadReq.current;
+    pendingThreadJumpRead.current = null;
+    setLoadingThread(true);
     setActiveAction(null);
     setShowPins(false);
     setShowChannelThreads(false);
+    if (threadRef.current?.root.id !== m.id) setThreadScrolledUp(null);
     setThreadReplyTo(null);
     setThreadJumpTarget(null);
     try {
@@ -1540,14 +1580,19 @@ export default function Chat({
       if (threadReq.current === req) {
         toast(e instanceof Error ? e.message : "could not open thread");
       }
+    } finally {
+      if (threadReq.current === req) setLoadingThread(false);
     }
   }
 
   async function openChannelThread(item: ThreadItem, fullView = false) {
     const req = ++threadReq.current;
+    pendingThreadJumpRead.current = null;
+    setLoadingThread(true);
     setActiveAction(null);
     setShowPins(false);
     setShowChannelThreads(false);
+    if (threadRef.current?.root.id !== item.message.id) setThreadScrolledUp(null);
     setThreadReplyTo(null);
     setThreadJumpTarget(null);
     try {
@@ -1561,6 +1606,8 @@ export default function Chat({
       if (threadReq.current === req) {
         toast(e instanceof Error ? e.message : "could not open thread");
       }
+    } finally {
+      if (threadReq.current === req) setLoadingThread(false);
     }
   }
 

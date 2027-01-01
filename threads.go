@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"errors"
 	"math"
 	"net/http"
 	"slices"
@@ -156,17 +157,40 @@ func (s *Server) handleMarkThreadRead(c *gin.Context) {
 	if !s.checkTextOrDM(c, channelID, user.ID) {
 		return
 	}
-	var maxReplyID int64
-	if err := s.db.QueryRow(
-		`SELECT COALESCE(MAX(id), 0) FROM messages WHERE thread_root_id = ?`,
-		rootID,
-	).Scan(&maxReplyID); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
-		return
-	}
-	target := maxReplyID
-	if requested > 0 && requested < target {
-		target = requested
+	var target int64
+	if requested > 0 {
+		var msgChannelID, msgThreadRootID int64
+		err := s.db.QueryRow(
+			`SELECT channel_id, COALESCE(thread_root_id, 0) FROM messages WHERE id = ?`,
+			requested,
+		).Scan(&msgChannelID, &msgThreadRootID)
+		switch {
+		case err == nil:
+			if msgChannelID != channelID || msgThreadRootID != rootID {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "message not in thread"})
+				return
+			}
+			target = requested
+		case errors.Is(err, sql.ErrNoRows):
+			if err := s.db.QueryRow(
+				`SELECT COALESCE(MAX(id), 0) FROM messages WHERE thread_root_id = ? AND id <= ?`,
+				rootID, requested,
+			).Scan(&target); err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+				return
+			}
+		default:
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+			return
+		}
+	} else {
+		if err := s.db.QueryRow(
+			`SELECT COALESCE(MAX(id), 0) FROM messages WHERE thread_root_id = ?`,
+			rootID,
+		).Scan(&target); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+			return
+		}
 	}
 	if err := s.advanceThreadRead(user.ID, channelID, rootID, target); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})

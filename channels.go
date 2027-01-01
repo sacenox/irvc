@@ -199,16 +199,39 @@ func (s *Server) handleMarkRead(c *gin.Context) {
 	if !s.checkTextOrDM(c, channelID, user.ID) {
 		return
 	}
-	var maxTop int64
-	if err := s.db.QueryRow(
-		`SELECT COALESCE(MAX(id), 0) FROM messages WHERE channel_id = ? AND thread_root_id IS NULL`, channelID,
-	).Scan(&maxTop); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
-		return
-	}
-	target := maxTop
-	if requested > 0 && requested < target {
-		target = requested
+	var target int64
+	if requested > 0 {
+		var msgChannelID, msgThreadRootID int64
+		err := s.db.QueryRow(
+			`SELECT channel_id, COALESCE(thread_root_id, 0) FROM messages WHERE id = ?`,
+			requested,
+		).Scan(&msgChannelID, &msgThreadRootID)
+		switch {
+		case err == nil:
+			if msgChannelID != channelID || msgThreadRootID != 0 {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "message not in channel"})
+				return
+			}
+			target = requested
+		case errors.Is(err, sql.ErrNoRows):
+			if err := s.db.QueryRow(
+				`SELECT COALESCE(MAX(id), 0) FROM messages WHERE channel_id = ? AND thread_root_id IS NULL AND id <= ?`,
+				channelID, requested,
+			).Scan(&target); err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+				return
+			}
+		default:
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+			return
+		}
+	} else {
+		if err := s.db.QueryRow(
+			`SELECT COALESCE(MAX(id), 0) FROM messages WHERE channel_id = ? AND thread_root_id IS NULL`, channelID,
+		).Scan(&target); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
+			return
+		}
 	}
 	if err := s.advanceRead(user.ID, channelID, target); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
@@ -906,7 +929,7 @@ func (s *Server) handleSendMessage(c *gin.Context) {
 		return
 	}
 	id, _ := res.LastInsertId()
-	mentioned, err := recordMentionsTx(tx, id, newKinds)
+	mentioned, err := recordMentionsTx(tx, channelID, id, newKinds)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
@@ -992,7 +1015,7 @@ func (s *Server) handleEditMessage(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
 	}
-	mentioned, err := recordMentionsTx(tx, m.ID, newKinds)
+	mentioned, err := recordMentionsTx(tx, m.ChannelID, m.ID, newKinds)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
