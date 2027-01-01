@@ -3,7 +3,7 @@ import { CornerDownRight, MessageSquare, MoreHorizontal } from "lucide-react";
 import { cn } from "cn";
 import { Button, IconButton, TextArea } from "../ui";
 import { useEmojis } from "../lib/emoji";
-import { groupMentions } from "../lib/mentions";
+import { groupMentions, isMentioned } from "../lib/mentions";
 import { useServer } from "../lib/server";
 import type { GroupMention, Message, Reaction } from "../lib/types";
 import { Time, dayKey, formatDay } from "../lib/time";
@@ -151,18 +151,13 @@ function checkPaging(el: HTMLDivElement, s: ScrollState, p: PagingState) {
   }
 }
 
-export function isMentioned(body: string, username: string) {
-  return new RegExp(`(^|[^\\w-])@${username}(?![\\w-])`, "i").test(body);
-}
+export { isMentioned };
 
 function mentions(m: Message, username: string, muted: GroupMention[]) {
-  if (m.body.startsWith("/me ")) return false;
+  if (m.username === username || m.body.startsWith("/me ")) return false;
   const direct = !groupMentions.some((kind) => kind === username.toLowerCase());
   if (direct && isMentioned(m.body, username)) return true;
-  return (
-    m.username !== username &&
-    groupMentions.some((kind) => !muted.includes(kind) && isMentioned(m.body, kind))
-  );
+  return groupMentions.some((kind) => !muted.includes(kind) && isMentioned(m.body, kind));
 }
 
 export default function MessageList({

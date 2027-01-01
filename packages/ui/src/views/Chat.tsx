@@ -57,6 +57,7 @@ import { beep, useVoice, type VoiceState } from "../lib/voice";
 import type {
   Channel,
   CustomEmoji,
+  Mention,
   Message,
   MessagePage,
   Reaction,
@@ -84,8 +85,17 @@ import ThreadsView from "./Threads";
 
 const voiceMessage = (state: VoiceState) => JSON.stringify({ type: "voice", ...state });
 
+const mergeChannel = (prev: Channel, next: Channel): Channel => ({
+  ...next,
+  unread: next.unread ?? prev.unread,
+  unreadThreads: next.unreadThreads ?? prev.unreadThreads,
+  unreadMentions: next.unreadMentions ?? prev.unreadMentions,
+});
+
 const upsert = (cs: Channel[], c: Channel) =>
-  cs.some((x) => x.id === c.id) ? cs.map((x) => (x.id === c.id ? c : x)) : [...cs, c];
+  cs.some((x) => x.id === c.id)
+    ? cs.map((x) => (x.id === c.id ? mergeChannel(x, c) : x))
+    : [...cs, c];
 
 function mergeMessages(prev: Message[], fresh: Message[], same: boolean): Message[] {
   if (fresh.length === 0) return same ? [] : prev;
@@ -163,6 +173,8 @@ export default function Chat({
   const lastChannelKey = server.storageKey(`lastChannel.${user.id}`);
   const threadWidthKey = server.storageKey("threadWidth");
   const [channels, setChannels] = useState<Channel[]>([]);
+  const channelsRef = useRef(channels);
+  channelsRef.current = channels;
   const [selected, setSelected] = useState<Channel | null>(null);
   const [users, setUsers] = useState<UserSummary[]>([]);
   const [selfStatus, setSelfStatus] = useState(user.status ?? "");
@@ -174,12 +186,17 @@ export default function Chat({
     hasNewer: boolean;
     epoch: number;
   }>({ channelId: null, messages: [], hasMore: false, hasNewer: false, epoch: 0 });
+  const feedRef = useRef(feed);
+  feedRef.current = feed;
   const messages = selected && feed.channelId === selected.id ? feed.messages : [];
   const hasMore = selected && feed.channelId === selected.id ? feed.hasMore : false;
   const hasNewer = selected && feed.channelId === selected.id ? feed.hasNewer : false;
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [loadingNewer, setLoadingNewer] = useState(false);
   const [unread, setUnread] = useState<Record<number, number>>({});
+  const [unreadThreads, setUnreadThreads] = useState<Record<number, number>>({});
+  const unreadThreadsRef = useRef(unreadThreads);
+  unreadThreadsRef.current = unreadThreads;
   const [collapsed, setCollapsed] = useState<Set<number>>(() => loadCollapsed(collapsedKey));
   const [previewState, setPreviewState] = useState<Record<number, boolean>>(() =>
     loadPreviewState(previewKey),
@@ -225,11 +242,13 @@ export default function Chat({
   const [openShare, setOpenShare] = useState<string | null>(null);
   const [ringing, setRinging] = useState<number | null>(null);
   const [isDesktop, setIsDesktop] = useState(() => matchMedia("(min-width: 768px)").matches);
+  const [isLarge, setIsLarge] = useState(() => matchMedia("(min-width: 1024px)").matches);
   const [sidebarOpen, setSidebarOpen] = useState(() => matchMedia("(min-width: 768px)").matches);
   const selectedId = useRef<number | null>(null);
   const isActiveRef = useRef(active);
   isActiveRef.current = active;
   const readingId = useRef<number | null>(null);
+  const readingThreadId = useRef<number | null>(null);
   const loaded = useRef<number | null>(null);
   const paging = useRef(false);
   const pagingNewer = useRef(false);
@@ -239,8 +258,12 @@ export default function Chat({
   const synced = useSyncedPrefs(user.id);
   const { mutedMentions, hiddenDms, load: loadSynced } = synced;
   const [visible, setVisible] = useState(() => document.visibilityState === "visible");
+  const [focused, setFocused] = useState(() => document.hasFocus());
+  const focusedRef = useRef(focused);
+  focusedRef.current = focused;
   const [resyncing, setResyncing] = useState(false);
   const [scrolledUp, setScrolledUp] = useState<string | null>(null);
+  const [threadScrolledUp, setThreadScrolledUp] = useState<number | null>(null);
   const unreadSync = useRef({ seq: 0, pending: false });
   const [typing, setTyping] = useState<Record<number, Record<string, number>>>({});
   const lastTypingSent = useRef({ channel: 0, at: 0 });
@@ -252,8 +275,9 @@ export default function Chat({
   const [customEmojisEnabled, setCustomEmojisEnabled] = useState(true);
   const [customEmojis, setCustomEmojis] = useState<CustomEmoji[]>([]);
   const [confirmDelete] = useState(() => createConfirm<Channel>());
-  const mentions = useMentions(readingId);
+  const mentions = useMentions(readingId, readingThreadId);
   const readMentions = mentions.markRead;
+  const readThreadMentions = mentions.markThreadRead;
   const search = useSearch();
   const threads = useThreads(active && view === "threads");
   const channelThreads = useChannelThreads(
@@ -272,9 +296,27 @@ export default function Chat({
   }, []);
 
   useEffect(() => {
-    const onVisibility = () => setVisible(document.visibilityState === "visible");
+    const mq = matchMedia("(min-width: 1024px)");
+    const onChange = (e: MediaQueryListEvent) => setIsLarge(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  useEffect(() => {
+    const onVisibility = () => {
+      setVisible(document.visibilityState === "visible");
+      setFocused(document.hasFocus());
+    };
+    const onFocus = () => setFocused(true);
+    const onBlur = () => setFocused(false);
     document.addEventListener("visibilitychange", onVisibility);
-    return () => document.removeEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("blur", onBlur);
+    };
   }, []);
 
   useEffect(() => {
@@ -333,21 +375,62 @@ export default function Chat({
   );
 
   const markRead = useCallback(
-    (id: number) => {
+    (id: number, explicitLastId?: number) => {
+      const rendered =
+        feedRef.current.channelId === id
+          ? feedRef.current.messages[feedRef.current.messages.length - 1]?.id
+          : undefined;
+      const lastReadMessageId =
+        explicitLastId && rendered
+          ? Math.max(explicitLastId, rendered)
+          : (explicitLastId ?? rendered);
       readMentions(id);
+      const keepThreads = unreadThreadsRef.current[id] ?? 0;
       setUnread((u) => {
-        if (!u[id]) return u;
+        if ((u[id] ?? 0) === keepThreads) return u;
         const next = { ...u };
-        delete next[id];
+        if (keepThreads > 0) next[id] = keepThreads;
+        else delete next[id];
         return next;
       });
-      server.api(`/channels/${id}/read`, { method: "POST" }).catch(() => {});
+      if (!lastReadMessageId || lastReadMessageId <= 0) return;
+      server
+        .api(`/channels/${id}/read`, {
+          method: "POST",
+          body: JSON.stringify({ lastReadMessageId }),
+        })
+        .catch(() => {});
     },
     [server, readMentions],
   );
 
+  const markThreadRead = useCallback(
+    (rootId: number, explicitLastId?: number) => {
+      const replies = threadRef.current?.root.id === rootId ? threadRef.current.replies : [];
+      const rendered = replies[replies.length - 1]?.id;
+      const lastReadMessageId =
+        explicitLastId && rendered
+          ? Math.max(explicitLastId, rendered)
+          : (explicitLastId ?? rendered);
+      if (!lastReadMessageId || lastReadMessageId <= 0) return;
+      readThreadMentions(rootId);
+      server
+        .api(`/messages/${rootId}/thread/read`, {
+          method: "POST",
+          body: JSON.stringify({ lastReadMessageId }),
+        })
+        .catch(() => {});
+    },
+    [server, readThreadMentions],
+  );
+
   const isReading = (id: number) =>
-    readingId.current === id && document.visibilityState === "visible";
+    readingId.current === id && document.visibilityState === "visible" && focusedRef.current;
+
+  const isReadingThread = (rootId: number) =>
+    readingThreadId.current === rootId &&
+    document.visibilityState === "visible" &&
+    focusedRef.current;
 
   const fetchChannels = useCallback(
     async (onChannels?: (cs: Channel[]) => void) => {
@@ -355,15 +438,28 @@ export default function Chat({
       unreadSync.current.pending = true;
       try {
         const cs = await server.api<Channel[]>("/channels");
-        onChannels?.(cs);
         if (seq !== unreadSync.current.seq) return;
-        const current = document.visibilityState === "visible" ? readingId.current : null;
-        setUnread(
-          Object.fromEntries(
-            cs.filter((c) => c.unread && c.id !== current).map((c) => [c.id, c.unread as number]),
-          ),
-        );
-        if (current !== null && cs.some((c) => c.id === current && c.unread)) markRead(current);
+        onChannels?.(cs);
+        const current =
+          document.visibilityState === "visible" && focusedRef.current ? readingId.current : null;
+        const nextUnread: Record<number, number> = {};
+        const nextThreads: Record<number, number> = {};
+        let markCurrent = false;
+        for (const c of cs) {
+          const total = c.unread ?? 0;
+          const threadsCount = c.unreadThreads ?? 0;
+          const topCount = Math.max(0, total - threadsCount);
+          if (threadsCount > 0) nextThreads[c.id] = threadsCount;
+          if (c.id === current) {
+            if (threadsCount > 0) nextUnread[c.id] = threadsCount;
+            if (topCount > 0) markCurrent = true;
+          } else if (total > 0) {
+            nextUnread[c.id] = total;
+          }
+        }
+        setUnreadThreads(nextThreads);
+        setUnread(nextUnread);
+        if (current !== null && markCurrent) markRead(current);
       } catch {
       } finally {
         if (seq === unreadSync.current.seq) unreadSync.current.pending = false;
@@ -397,7 +493,6 @@ export default function Chat({
           if (selectedId.current !== id) return;
           const same = loaded.current === id;
           loaded.current = id;
-          setResyncing(false);
           setFeed((prev) => {
             if (same && prev.channelId === id && prev.hasNewer) return prev;
             const prevMessages = prev.channelId === id ? prev.messages : [];
@@ -420,7 +515,10 @@ export default function Chat({
             };
           });
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          if (selectedId.current === id) setResyncing(false);
+        });
       server
         .api<Message[]>(`/channels/${id}/pins`)
         .then((p) => {
@@ -467,6 +565,10 @@ export default function Chat({
         if (isActiveRef.current && viewRef.current === "threads") threads.refresh();
         setChannels((cs) => cs.filter((c) => c.id !== ev.channelId));
         setUnread((u) => {
+          const { [ev.channelId!]: _, ...rest } = u;
+          return rest;
+        });
+        setUnreadThreads((u) => {
           const { [ev.channelId!]: _, ...rest } = u;
           return rest;
         });
@@ -520,6 +622,11 @@ export default function Chat({
         }
         if (ev.type === "message_edit") {
           search.updateMessage(msg);
+          if (!rootId && isReading(msg.channelId)) {
+            markRead(msg.channelId);
+          } else if (rootId > 0 && isReadingThread(rootId)) {
+            markThreadRead(rootId);
+          }
         } else if (ev.type === "message_delete") {
           search.removeMessage(msg.id);
           drafts.discard((key) => key === `${msg.channelId}:${msg.id}`);
@@ -531,15 +638,32 @@ export default function Chat({
             const { [msg.username]: _, ...rest } = t[msg.channelId] ?? {};
             return t[msg.channelId] ? { ...t, [msg.channelId]: rest } : t;
           });
-          if (!channels.some((c) => c.id === msg.channelId)) {
+          if (!channelsRef.current.some((c) => c.id === msg.channelId)) {
             server
               .api<Channel[]>("/channels")
               .then(setChannels)
               .catch(() => {});
           }
-          if (isReading(msg.channelId)) {
-            if (!rootId || threadRef.current?.root.id === rootId) markRead(msg.channelId);
-          } else if (!rootId && msg.username !== user.username) {
+          if (rootId > 0) {
+            if (isReadingThread(rootId)) {
+              markThreadRead(rootId, msg.id);
+            } else if (
+              channelsRef.current.find((c) => c.id === msg.channelId)?.type === "dm" &&
+              msg.username !== user.username
+            ) {
+              setUnread((u) => ({
+                ...u,
+                [msg.channelId]: (u[msg.channelId] ?? 0) + 1,
+              }));
+              setUnreadThreads((u) => ({
+                ...u,
+                [msg.channelId]: (u[msg.channelId] ?? 0) + 1,
+              }));
+              if (unreadSync.current.pending) void fetchChannels();
+            }
+          } else if (isReading(msg.channelId)) {
+            markRead(msg.channelId, msg.id);
+          } else if (msg.username !== user.username) {
             setUnread((u) => ({
               ...u,
               [msg.channelId]: (u[msg.channelId] ?? 0) + 1,
@@ -751,12 +875,17 @@ export default function Chat({
   const share = voice.shares.find((s) => s.id === openShare) ?? null;
   const showingShare = view === "channel" && share !== null;
   const listKey = `${selected?.id}-${feed.epoch}`;
+  const mainCovered =
+    (!isLarge && (thread !== null || showChannelThreads || (showPins && pins.length > 0))) ||
+    (!isDesktop && sidebarOpen);
   const reading =
     active &&
     visible &&
+    focused &&
     view === "channel" &&
     !showingShare &&
     !(thread && threadFullView) &&
+    !mainCovered &&
     isChat(selected) &&
     feed.channelId === selected.id &&
     loaded.current === selected.id &&
@@ -766,12 +895,53 @@ export default function Chat({
       ? selected.id
       : null;
   readingId.current = reading;
-  const totalUnread = Object.values(unread).reduce((a, b) => a + b, 0);
-  const unreadMentions = mentions.unread
-    .filter((u) => !mentionMuted(mutedMentions, u.channelId, u.kind))
-    .reduce((sum, u) => sum + u.count, 0);
-  const hasUnread = totalUnread > 0 || unreadMentions > 0;
-  const unreadCount = Math.max(totalUnread, unreadMentions);
+  const readingThread =
+    active &&
+    visible &&
+    focused &&
+    view === "channel" &&
+    !showingShare &&
+    !(!isDesktop && sidebarOpen) &&
+    thread !== null &&
+    isChat(selected) &&
+    thread.root.channelId === selected.id &&
+    threadScrolledUp !== thread.root.id
+      ? thread.root.id
+      : null;
+  readingThreadId.current = readingThread;
+
+  const channelTopMentions: Record<number, number> = {};
+  const channelThreadMentions: Record<number, number> = {};
+  const channelMentions: Record<number, number> = {};
+  let unreadMentions = 0;
+  for (const u of mentions.unread) {
+    if (mentionMuted(mutedMentions, u.channelId, u.kind)) continue;
+    unreadMentions += u.count;
+    channelMentions[u.channelId] = (channelMentions[u.channelId] ?? 0) + u.count;
+    if (u.threadRootId) {
+      channelThreadMentions[u.channelId] = (channelThreadMentions[u.channelId] ?? 0) + u.count;
+    } else {
+      channelTopMentions[u.channelId] = (channelTopMentions[u.channelId] ?? 0) + u.count;
+    }
+  }
+  const channelBadge: Record<number, number> = {};
+  const badgeIds = new Set<number>([
+    ...channels.map((c) => c.id),
+    ...Object.keys(unread).map(Number),
+    ...Object.keys(channelMentions).map(Number),
+  ]);
+  for (const id of badgeIds) {
+    const ch = channels.find((c) => c.id === id);
+    const u = unread[id] ?? 0;
+    const totalM = channelMentions[id] ?? 0;
+    const count =
+      ch?.type === "dm"
+        ? Math.max(u, totalM)
+        : Math.max(u, channelTopMentions[id] ?? 0) + (channelThreadMentions[id] ?? 0);
+    if (count > 0) channelBadge[id] = count;
+  }
+  const unreadCount = Object.values(channelBadge).reduce((a, b) => a + b, 0);
+  const hasUnread = unreadCount > 0;
 
   useEffect(() => {
     onUnreadChange?.(unreadCount);
@@ -785,7 +955,10 @@ export default function Chat({
 
   useEffect(() => {
     if (!server.enableDocumentTitle) return;
-    return () => setFaviconBadge(false);
+    return () => {
+      document.title = "irvc";
+      setFaviconBadge(false);
+    };
   }, [server.enableDocumentTitle]);
 
   const updateBusy =
@@ -866,6 +1039,7 @@ export default function Chat({
         threadReq.current++;
         setActiveAction(null);
         setThread(null);
+        setThreadScrolledUp(null);
         setThreadReplyTo(null);
         setThreadJumpTarget(null);
         setThreadFullView(false);
@@ -890,6 +1064,7 @@ export default function Chat({
     setThreadReplyTo(null);
     setActiveAction(null);
     setThread(null);
+    setThreadScrolledUp(null);
     setThreadFullView(false);
     setThreadReturn(null);
     setShowChannelThreads(false);
@@ -957,7 +1132,6 @@ export default function Chat({
         .then((page) => {
           if (selectedId.current !== id) return;
           loaded.current = id;
-          setResyncing(false);
           setFeed((prev) => ({
             channelId: id,
             messages: page.messages,
@@ -967,7 +1141,10 @@ export default function Chat({
           }));
           if (!jump.threadRootId) flashHighlight(jump.messageId);
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          if (selectedId.current === id) setResyncing(false);
+        });
       server
         .api<Message[]>(`/channels/${id}/pins`)
         .then((p) => {
@@ -1078,9 +1255,21 @@ export default function Chat({
     syncChannel(id);
   }
 
+  const latestTopMessageId =
+    selected && feed.channelId === selected.id
+      ? (feed.messages[feed.messages.length - 1]?.id ?? 0)
+      : 0;
   useEffect(() => {
-    if (reading !== null) markRead(reading);
-  }, [reading, markRead]);
+    if (reading !== null && latestTopMessageId > 0) markRead(reading, latestTopMessageId);
+  }, [reading, latestTopMessageId, markRead]);
+
+  const latestThreadReplyId =
+    thread && thread.replies.length > 0 ? thread.replies[thread.replies.length - 1].id : 0;
+  useEffect(() => {
+    if (readingThread !== null && latestThreadReplyId > 0) {
+      markThreadRead(readingThread, latestThreadReplyId);
+    }
+  }, [readingThread, latestThreadReplyId, markThreadRead]);
 
   function showShare(id: string) {
     setOpenShare(id);
@@ -1148,6 +1337,25 @@ export default function Chat({
     setView("channel");
     setOpenShare(null);
     if (!isDesktop) setSidebarOpen(false);
+  }
+
+  function openMention(item: Mention) {
+    const ch = channels.find((x) => x.id === item.channel.id) ?? item.channel;
+    setChannels((cs) => upsert(cs, ch));
+    if (ch.type === "dm") synced.setHidden(ch.id, false);
+    if (item.message.threadRootId) {
+      pendingJump.current = {
+        channelId: ch.id,
+        messageId: item.message.id,
+        threadRootId: item.message.threadRootId,
+      };
+      setSelected(ch);
+      setView("channel");
+      setOpenShare(null);
+      if (!isDesktop) setSidebarOpen(false);
+      return;
+    }
+    open(ch);
   }
 
   function startCall(c: Channel) {
@@ -1297,6 +1505,7 @@ export default function Chat({
     threadReq.current++;
     setActiveAction(null);
     setThread(null);
+    setThreadScrolledUp(null);
     setThreadReplyTo(null);
     setThreadJumpTarget(null);
     setThreadFullView(false);
@@ -1460,9 +1669,10 @@ export default function Chat({
         >
           <Sidebar
             channels={channels.filter(
-              (c) => c.type !== "dm" || !hiddenDms.includes(c.id) || unread[c.id],
+              (c) => c.type !== "dm" || !hiddenDms.includes(c.id) || Boolean(channelBadge[c.id]),
             )}
-            unread={unread}
+            unread={channelBadge}
+            channelMentions={channelMentions}
             selected={view === "channel" ? selected : null}
             mentions={unreadMentions}
             mentionsOpen={view === "mentions"}
@@ -1706,14 +1916,15 @@ export default function Chat({
             </div>
           ) : view === "mentions" ? (
             <MentionsView
-              mentions={mentions.mentions.filter(
-                (n) => !mentionMuted(mutedMentions, n.channel.id, n.kind),
-              )}
+              mentions={mentions.mentions.map((n) => ({
+                ...n,
+                unread: n.unread && !mentionMuted(mutedMentions, n.channel.id, n.kind),
+              }))}
               hasMore={mentions.hasMore}
               collapsed={collapsed}
               onToggleImages={toggleImages}
               onLoadOlder={mentions.loadOlder}
-              onOpen={(c) => open(channels.find((x) => x.id === c.id) ?? c)}
+              onOpen={openMention}
             />
           ) : view === "threads" ? (
             <ThreadsView
@@ -1895,6 +2106,9 @@ export default function Chat({
                   onCollapse={collapseAll}
                   onTyping={sendTyping}
                   onBusyChange={setThreadBusy}
+                  onStickChange={(atBottom) =>
+                    setThreadScrolledUp(atBottom ? null : thread.root.id)
+                  }
                   onClose={closeThread}
                   active={active}
                 />

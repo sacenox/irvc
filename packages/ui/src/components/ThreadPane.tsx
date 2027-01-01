@@ -185,6 +185,7 @@ export default function ThreadPane({
   onCollapse,
   onTyping,
   onBusyChange,
+  onStickChange,
   onClose,
   active = true,
 }: {
@@ -223,6 +224,7 @@ export default function ThreadPane({
   onCollapse: () => void;
   onTyping: () => void;
   onBusyChange?: (busy: boolean) => void;
+  onStickChange?: (atBottom: boolean) => void;
   onClose: () => void;
   active?: boolean;
 }) {
@@ -305,6 +307,7 @@ export default function ThreadPane({
       ) : (
         <MessageList
           key={`thread-${root.id}`}
+          onStickChange={onStickChange}
           messages={replies}
           hasMore={false}
           loadingOlder={false}

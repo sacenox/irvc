@@ -38,6 +38,8 @@ export interface Channel {
   position: number;
   permanent: boolean;
   unread?: number;
+  unreadThreads?: number;
+  unreadMentions?: number;
 }
 
 export type Reaction = string;
@@ -122,7 +124,7 @@ export interface Mention {
 export interface MentionPage {
   mentions: Mention[];
   hasMore: boolean;
-  unread: { channelId: number; kind: MentionKind; count: number }[];
+  unread: { channelId: number; threadRootId?: number; kind: MentionKind; count: number }[];
 }
 
 export interface MessagePage {
@@ -185,6 +187,7 @@ export interface WSEvent {
     | "settings";
   prefs?: UserPrefs;
   lastReadMessageId?: number;
+  threadRootId?: number;
   message?: Message;
   users?: string[];
   roster?: UserSummary[];
