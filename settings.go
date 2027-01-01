@@ -43,6 +43,7 @@ type syncedSettings struct {
 	CollapsePreviews  *bool          `json:"collapsePreviews,omitempty"`
 	ShowCustomEmojis  *bool          `json:"showCustomEmojis,omitempty"`
 	EmojiAutocomplete *bool          `json:"emojiAutocomplete,omitempty"`
+	ShowAvatars       *bool          `json:"showAvatars,omitempty"`
 	JoinSound         *bool          `json:"joinSound,omitempty"`
 	RingSound         *bool          `json:"ringSound,omitempty"`
 }

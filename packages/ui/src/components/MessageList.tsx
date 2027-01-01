@@ -2,6 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef } from "react";
 import { CornerDownRight, MessageSquare, MoreHorizontal } from "lucide-react";
 import { cn } from "cn";
 import { Button, IconButton, TextArea } from "../ui";
+import { UserAvatar, useAvatars } from "../lib/avatars";
 import { useEmojis } from "../lib/emoji";
 import { groupMentions } from "../lib/mentions";
 import { useServer } from "../lib/server";
@@ -167,6 +168,7 @@ function mentions(m: Message, username: string, muted: GroupMention[]) {
 
 export default function MessageList({
   messages,
+  avatarStyle = "gutter",
   hasMore,
   loadingOlder,
   hasNewer = false,
@@ -194,6 +196,7 @@ export default function MessageList({
   onStickChange,
 }: {
   messages: Message[];
+  avatarStyle?: "gutter" | "inline";
   hasMore: boolean;
   loadingOlder: boolean;
   hasNewer?: boolean;
@@ -483,6 +486,7 @@ export default function MessageList({
               {newDay && <DaySeparator ts={m.createdAt} />}
               <Row
                 message={m}
+                avatarStyle={avatarStyle}
                 action={action}
                 grouped={grouped}
                 adjacentReply={adjacentReply}
@@ -528,6 +532,7 @@ function DaySeparator({ ts }: { ts: number }) {
 
 function Row({
   message: m,
+  avatarStyle,
   action,
   grouped,
   adjacentReply,
@@ -551,6 +556,7 @@ function Row({
   onCancelEdit,
 }: {
   message: Message;
+  avatarStyle: "gutter" | "inline";
   action: string | null;
   grouped: boolean;
   adjacentReply: boolean;
@@ -576,6 +582,9 @@ function Row({
   const server = useServer();
   const textarea = useRef<HTMLTextAreaElement>(null);
   const { byName: customEmojis, showCustom } = useEmojis();
+  const { enabled: showAvatars } = useAvatars();
+  const useGutter = showAvatars && avatarStyle === "gutter";
+  const bodyIndent = useGutter ? (grouped ? "pl-[38px]" : "") : "pl-5 md:pl-8";
 
   useEffect(() => {
     if (editing) textarea.current?.focus();
@@ -598,7 +607,7 @@ function Row({
   const chips = [...chipsOf(m.reactions)].filter(([, who]) => who.length > 0);
 
   const editForm = (
-    <div className="py-1 pl-5 md:pl-8">
+    <div className={cn("py-1", bodyIndent)}>
       <TextArea
         ref={textarea}
         autoResize
@@ -628,7 +637,7 @@ function Row({
   );
 
   const chipsList = chips.length > 0 && (
-    <div className="flex flex-wrap gap-1 pt-1 pl-5 md:pl-8">
+    <div className={cn("flex flex-wrap gap-1 pt-1", bodyIndent)}>
       {chips.map(([key, who]) => {
         const customName =
           key.startsWith(":") && key.endsWith(":") && key.length > 2 ? key.slice(1, -1) : "";
@@ -667,13 +676,21 @@ function Row({
   );
 
   const threadSummary = onOpenThread && (m.threadCount ?? 0) > 0 && (
-    <div className="pt-1 pl-5 md:pl-8">
+    <div className={cn("pt-1", bodyIndent)}>
       <button
         type="button"
         onClick={onOpenThread}
         className="inline-flex max-w-full items-center gap-1.5 rounded px-1.5 py-0.5 -ml-1.5 text-xs transition-colors hover:bg-raised"
       >
-        <MessageSquare size={13} className="shrink-0 text-accent" />
+        {showAvatars && m.threadUsers && m.threadUsers.length > 0 ? (
+          <span className="inline-flex shrink-0 items-center gap-0.5">
+            {m.threadUsers.slice(0, 3).map((name) => (
+              <UserAvatar key={name} username={name} size={16} />
+            ))}
+          </span>
+        ) : (
+          <MessageSquare size={13} className="shrink-0 text-accent" />
+        )}
         <span className="shrink-0 font-medium tabular-nums text-accent">
           {m.threadCount} {m.threadCount === 1 ? "reply" : "replies"}
         </span>
@@ -719,6 +736,60 @@ function Row({
 
   const isReply = Boolean(m.replyTo);
 
+  const headerRow = !grouped && (
+    <div className="flex items-baseline gap-2">
+      {adjacentReply && m.replyTo && (
+        <button
+          type="button"
+          aria-label={`reply to ${m.replyTo.username ?? "previous message"}`}
+          title={`Replying to ${m.replyTo.username ?? "previous message"}`}
+          onClick={() => onJumpTo?.(m.replyTo!.id)}
+          className="inline-flex shrink-0 items-center self-center text-faint hover:text-fg"
+        >
+          <CornerDownRight size={12} />
+        </button>
+      )}
+      {showAvatars && avatarStyle === "inline" && (
+        <UserAvatar username={m.username} userId={m.userId} size={16} className="self-center" />
+      )}
+      <span
+        className="text-sm font-semibold text-accent"
+        style={{ color: userColor(m.username, "var(--accent)") }}
+      >
+        {m.username}
+      </span>
+      <Time ts={m.createdAt} className="text-[0.7rem] text-faint" />
+      {!!m.editedAt && <span className="text-[0.7rem] text-faint">(edited)</span>}
+      {!editing && (
+        <span className="msg-actions-slot ml-auto self-center">{menuButton(false)}</span>
+      )}
+    </div>
+  );
+
+  const messageContent = (
+    <>
+      {headerRow}
+      {editing ? (
+        editForm
+      ) : (
+        <div className={cn("md", bodyIndent, grouped && "msg-body-grouped")}>
+          <Markdown text={m.body} collapsed={collapsed} onToggle={onToggleImages} />
+        </div>
+      )}
+      {!editing && !hidePreviews && m.preview?.kind === "card" && (
+        <LinkPreview
+          preview={m.preview}
+          collapsed={previewCollapsed}
+          onToggle={onTogglePreview}
+          className={bodyIndent}
+        />
+      )}
+      {grouped && !editing && <span className="msg-actions-grouped">{menuButton(true)}</span>}
+      {chipsList}
+      {threadSummary}
+    </>
+  );
+
   return (
     <div
       data-msg-id={m.id}
@@ -727,6 +798,7 @@ function Row({
         "msg-row group",
         grouped && "msg-row-grouped",
         isReply && "msg-row-reply",
+        useGutter && !grouped && "mt-1",
         mentioned
           ? "bg-accent/10"
           : active || highlighted
@@ -749,8 +821,14 @@ function Row({
               <button
                 type="button"
                 onClick={() => onJumpTo?.(m.replyTo!.id)}
-                className="flex min-w-0 items-baseline gap-1.5 text-left hover:text-fg"
+                className={cn(
+                  "flex min-w-0 gap-1.5 text-left hover:text-fg",
+                  showAvatars ? "items-center" : "items-baseline",
+                )}
               >
+                {showAvatars && m.replyTo.username && (
+                  <UserAvatar username={m.replyTo.username} size={16} />
+                )}
                 <span
                   className="shrink-0 font-medium"
                   style={{ color: userColor(m.replyTo.username ?? "", "var(--accent)") }}
@@ -762,49 +840,16 @@ function Row({
             )}
           </div>
         )}
-        {!grouped && (
-          <div className="flex items-baseline gap-2">
-            {adjacentReply && m.replyTo && (
-              <button
-                type="button"
-                aria-label={`reply to ${m.replyTo.username ?? "previous message"}`}
-                title={`Replying to ${m.replyTo.username ?? "previous message"}`}
-                onClick={() => onJumpTo?.(m.replyTo!.id)}
-                className="inline-flex shrink-0 items-center self-center text-faint hover:text-fg"
-              >
-                <CornerDownRight size={12} />
-              </button>
-            )}
-            <span
-              className="text-sm font-semibold text-accent"
-              style={{ color: userColor(m.username, "var(--accent)") }}
-            >
-              {m.username}
-            </span>
-            <Time ts={m.createdAt} className="text-[0.7rem] text-faint" />
-            {!!m.editedAt && <span className="text-[0.7rem] text-faint">(edited)</span>}
-            {!editing && (
-              <span className="msg-actions-slot ml-auto self-center">{menuButton(false)}</span>
-            )}
+        {useGutter && !grouped ? (
+          <div className="flex items-start gap-[10px]">
+            <div className="w-[28px] shrink-0 pt-0.5">
+              <UserAvatar username={m.username} userId={m.userId} size={28} />
+            </div>
+            <div className="min-w-0 flex-1">{messageContent}</div>
           </div>
-        )}
-        {editing ? (
-          editForm
         ) : (
-          <div className={cn("md pl-5 md:pl-8", grouped && "msg-body-grouped")}>
-            <Markdown text={m.body} collapsed={collapsed} onToggle={onToggleImages} />
-          </div>
+          messageContent
         )}
-        {!editing && !hidePreviews && m.preview?.kind === "card" && (
-          <LinkPreview
-            preview={m.preview}
-            collapsed={previewCollapsed}
-            onToggle={onTogglePreview}
-          />
-        )}
-        {grouped && !editing && <span className="msg-actions-grouped">{menuButton(true)}</span>}
-        {chipsList}
-        {threadSummary}
       </div>
     </div>
   );

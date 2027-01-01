@@ -15,6 +15,7 @@ type User struct {
 	CreatedAt int64  `json:"createdAt"`
 	Trusted   bool   `json:"trusted"`
 	Status    string `json:"status,omitempty"`
+	Avatar    string `json:"avatar,omitempty"`
 	Inactive  bool   `json:"inactive,omitempty"`
 }
 
@@ -67,6 +68,7 @@ CREATE TABLE IF NOT EXISTS users (
 	pass_hash                TEXT NOT NULL,
 	created_at               INTEGER NOT NULL,
 	status                   TEXT NOT NULL DEFAULT '',
+	avatar                   TEXT NOT NULL DEFAULT '',
 	last_login_at            INTEGER NOT NULL DEFAULT 0,
 	inactive                 INTEGER NOT NULL DEFAULT 0,
 	recovery_email           TEXT NOT NULL DEFAULT '',
@@ -189,6 +191,7 @@ func migrate(db *sql.DB) {
 	db.Exec(`ALTER TABLE channels ADD COLUMN permanent INTEGER NOT NULL DEFAULT 0`)
 	db.Exec(`ALTER TABLE channels ADD COLUMN topic TEXT NOT NULL DEFAULT ''`)
 	db.Exec(`ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT ''`)
+	db.Exec(`ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''`)
 	db.Exec(`ALTER TABLE users ADD COLUMN recovery_email TEXT NOT NULL DEFAULT ''`)
 	db.Exec(`ALTER TABLE users ADD COLUMN recovery_code_hash TEXT NOT NULL DEFAULT ''`)
 	db.Exec(`ALTER TABLE users ADD COLUMN recovery_code_created_at INTEGER NOT NULL DEFAULT 0`)

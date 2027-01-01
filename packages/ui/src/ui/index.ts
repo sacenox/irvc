@@ -1,3 +1,4 @@
+export { Avatar, avatarMonogram, type AvatarSize } from "./Avatar";
 export { Button, IconButton, type Variant, type Size } from "./Button";
 export {
   AlertDialog,

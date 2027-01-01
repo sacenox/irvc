@@ -9,6 +9,7 @@ import {
 import { ArrowLeft, Maximize2, MessageSquare, Minimize2, X } from "lucide-react";
 import { cn } from "cn";
 import { IconButton } from "../ui";
+import { UserAvatar, useAvatars } from "../lib/avatars";
 import { userColor } from "../lib/scheme";
 import {
   clampThreadWidth,
@@ -226,6 +227,7 @@ export default function ThreadPane({
   onClose: () => void;
   active?: boolean;
 }) {
+  const { enabled: showAvatars } = useAvatars();
   return (
     <aside
       aria-label="thread"
@@ -279,23 +281,52 @@ export default function ThreadPane({
           highlightedId === root.id && "bg-raised",
         )}
       >
-        <div className="flex items-baseline gap-2">
-          <span
-            className="text-sm font-semibold text-accent"
-            style={{ color: userColor(root.username, "var(--accent)") }}
-          >
-            {root.username}
-          </span>
-          <Time ts={root.createdAt} className="text-[0.7rem] text-faint" />
-          {!!root.editedAt && <span className="text-[0.7rem] text-faint">(edited)</span>}
-        </div>
-        <div className="md pt-0.5">
-          <Markdown
-            text={root.body}
-            collapsed={collapsed.has(root.id)}
-            onToggle={() => onToggleImages(root.id)}
-          />
-        </div>
+        {showAvatars ? (
+          <div className="flex items-start gap-[10px]">
+            <div className="w-[28px] shrink-0 pt-0.5">
+              <UserAvatar username={root.username} userId={root.userId} size={28} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-baseline gap-2">
+                <span
+                  className="text-sm font-semibold text-accent"
+                  style={{ color: userColor(root.username, "var(--accent)") }}
+                >
+                  {root.username}
+                </span>
+                <Time ts={root.createdAt} className="text-[0.7rem] text-faint" />
+                {!!root.editedAt && <span className="text-[0.7rem] text-faint">(edited)</span>}
+              </div>
+              <div className="md pt-0.5">
+                <Markdown
+                  text={root.body}
+                  collapsed={collapsed.has(root.id)}
+                  onToggle={() => onToggleImages(root.id)}
+                />
+              </div>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="flex items-baseline gap-2">
+              <span
+                className="text-sm font-semibold text-accent"
+                style={{ color: userColor(root.username, "var(--accent)") }}
+              >
+                {root.username}
+              </span>
+              <Time ts={root.createdAt} className="text-[0.7rem] text-faint" />
+              {!!root.editedAt && <span className="text-[0.7rem] text-faint">(edited)</span>}
+            </div>
+            <div className="md pt-0.5">
+              <Markdown
+                text={root.body}
+                collapsed={collapsed.has(root.id)}
+                onToggle={() => onToggleImages(root.id)}
+              />
+            </div>
+          </>
+        )}
       </div>
 
       {replies.length === 0 ? (

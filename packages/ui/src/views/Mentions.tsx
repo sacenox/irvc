@@ -1,6 +1,7 @@
 import { cn } from "cn";
 import { Button, Centered, Dot } from "../ui";
 import Markdown from "../components/Markdown";
+import { UserAvatar, useAvatars } from "../lib/avatars";
 import { userColor } from "../lib/scheme";
 import { Time } from "../lib/time";
 import type { Channel, Mention } from "../lib/types";
@@ -22,6 +23,7 @@ export default function Mentions({
   onLoadOlder: () => void;
   onOpen: (c: Channel) => void;
 }) {
+  const { enabled: showAvatars } = useAvatars();
   if (mentions.length === 0 && !hasMore)
     return (
       <Centered>
@@ -46,6 +48,7 @@ export default function Mentions({
             className="flex w-full items-center gap-2 text-left text-sm"
           >
             <Dot on className={cn(!unread && "invisible")} />
+            {showAvatars && <UserAvatar username={m.username} userId={m.userId} size={16} />}
             <span className="font-medium" style={{ color: userColor(m.username, "var(--accent)") }}>
               {m.username}
             </span>

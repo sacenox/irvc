@@ -247,6 +247,7 @@ func (s *Server) registerAPIRoutes(api *gin.RouterGroup) {
 
 	api.POST("/upload", s.requireAuth, s.handleUpload)
 	api.POST("/emojis", s.requireAuth, s.requireTrusted, s.handleCreateEmoji)
+	api.PUT("/me/avatar", s.requireAuth, s.handleSetAvatar)
 
 	api.Use(limitJSONBody)
 	api.GET("/info", s.handleInfo)
@@ -260,6 +261,7 @@ func (s *Server) registerAPIRoutes(api *gin.RouterGroup) {
 	authed := api.Group("", s.requireAuth)
 	authed.GET("/me", s.handleMe)
 	authed.PATCH("/me/status", s.handleSetStatus)
+	authed.DELETE("/me/avatar", s.handleDeleteAvatar)
 	authed.GET("/me/recovery", s.handleGetRecovery)
 	authed.POST("/me/recovery/code", s.handleRotateRecoveryCode)
 	authed.PUT("/me/recovery/email", s.handleSetRecoveryEmail)

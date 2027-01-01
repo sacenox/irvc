@@ -240,16 +240,17 @@ func (s *Server) handleRecoverWithCode(c *gin.Context) {
 	defer tx.Rollback()
 
 	var u User
-	var passHash, storedHash string
+	var passHash, avatar, storedHash string
 	var inactive int
 	err = tx.QueryRow(
-		`SELECT id, username, pass_hash, created_at, status, inactive, recovery_code_hash FROM users WHERE username = ?`,
+		`SELECT id, username, pass_hash, created_at, status, avatar, inactive, recovery_code_hash FROM users WHERE username = ?`,
 		username,
-	).Scan(&u.ID, &u.Username, &passHash, &u.CreatedAt, &u.Status, &inactive, &storedHash)
+	).Scan(&u.ID, &u.Username, &passHash, &u.CreatedAt, &u.Status, &avatar, &inactive, &storedHash)
 	if err != nil || passHash == "" || storedHash == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid username or recovery code"})
 		return
 	}
+	u.Avatar = avatarURL(avatar)
 	wantHash := hashRecoveryToken(code)
 	if subtle.ConstantTimeCompare([]byte(wantHash), []byte(storedHash)) != 1 {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid username or recovery code"})
@@ -390,17 +391,19 @@ func (s *Server) handleRecoverEmailConfirm(c *gin.Context) {
 	defer tx.Rollback()
 
 	var u User
+	var avatar string
 	var inactive int
 	err = tx.QueryRow(
-		`SELECT u.id, u.username, u.created_at, u.status, u.inactive
+		`SELECT u.id, u.username, u.created_at, u.status, u.avatar, u.inactive
 		 FROM recovery_tokens t JOIN users u ON u.id = t.user_id
 		 WHERE t.token_hash = ? AND t.used_at IS NULL AND t.expires_at > ? AND u.pass_hash != ''`,
 		tokenHash, now,
-	).Scan(&u.ID, &u.Username, &u.CreatedAt, &u.Status, &inactive)
+	).Scan(&u.ID, &u.Username, &u.CreatedAt, &u.Status, &avatar, &inactive)
 	if err != nil {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid or expired recovery code"})
 		return
 	}
+	u.Avatar = avatarURL(avatar)
 
 	if _, err := tx.Exec(`UPDATE recovery_tokens SET used_at = ? WHERE token_hash = ?`, now, tokenHash); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})

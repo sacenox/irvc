@@ -49,6 +49,7 @@ import {
 import type { Scheme } from "../lib/scheme";
 import type { RecoverySettings } from "../lib/types";
 import { useMicPreview, type Voice } from "../lib/voice";
+import ProfileAvatarEditor from "../components/ProfileAvatarEditor";
 
 const minDb = -60;
 const maxDb = -10;
@@ -90,6 +91,9 @@ export interface SettingsViewProps {
   update?: (patch: SettingsPatch) => void;
   voice?: Voice;
   trusted?: boolean;
+  username?: string;
+  avatar?: string;
+  onAvatarChange?: (nextAvatar: string) => void;
   theme?: {
     prefs: ThemePrefs;
     setMode: (m: Mode) => void;
@@ -109,6 +113,9 @@ export default function SettingsView({
   voice,
   theme: themeProp,
   trusted = false,
+  username,
+  avatar = "",
+  onAvatarChange,
   scope = "all",
   active = true,
   className,
@@ -278,6 +285,12 @@ export default function SettingsView({
               className="-mx-2"
             />
             <Toggle
+              label="show avatars"
+              checked={settings.showAvatars}
+              onChange={(v) => update({ showAvatars: v })}
+              className="-mx-2"
+            />
+            <Toggle
               label="emoji autocomplete (:)"
               checked={settings.emojiAutocomplete}
               onChange={(v) => update({ emojiAutocomplete: v })}
@@ -289,6 +302,14 @@ export default function SettingsView({
 
       {showServer && (
         <>
+          {username && onAvatarChange && (
+            <ProfileAvatarEditor
+              username={username}
+              avatar={avatar}
+              onChange={onAvatarChange}
+              active={active}
+            />
+          )}
           <AccountRecoverySection />
           <CustomEmojisSection trusted={trusted} scope={scope === "server" ? "server" : "all"} />
         </>
@@ -613,6 +634,7 @@ function CustomEmojisSection({ trusted, scope }: { trusted: boolean; scope: "all
           <input
             ref={fileRef}
             type="file"
+            aria-label="emoji image"
             accept="image/png,image/gif,image/jpeg,image/webp"
             hidden
             onChange={(e) => {

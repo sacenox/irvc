@@ -6,6 +6,7 @@ export interface User {
   createdAt: number;
   trusted: boolean;
   status?: string;
+  avatar?: string;
   inactive?: boolean;
 }
 
@@ -26,6 +27,7 @@ export interface UserSummary {
   id: number;
   username: string;
   status?: string;
+  avatar?: string;
   inactive?: boolean;
 }
 

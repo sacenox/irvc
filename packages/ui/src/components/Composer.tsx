@@ -23,6 +23,7 @@ import {
   type TriggerMenuDataItem,
 } from "@ui-sdk/react/trigger-menu";
 import { Button, IconButton, Popover, PopoverContent, PopoverTrigger } from "../ui";
+import { UserAvatar, useAvatars } from "../lib/avatars";
 import { useDraft, type Drafts } from "../lib/drafts";
 import { standardEmojis, useEmojis, type EmojiItem } from "../lib/emoji";
 import { uploadMarkdown } from "../lib/media";
@@ -68,6 +69,7 @@ export default function Composer({
   active?: boolean;
 }) {
   const server = useServer();
+  const { enabled: showAvatars } = useAvatars();
   const { custom: customEmojis, showCustom, autocomplete: emojiAutocomplete } = useEmojis();
   const [body, setBody] = useDraft(drafts, `${channel.id}:${threadRootId ?? 0}`);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
@@ -460,6 +462,9 @@ export default function Composer({
         <div className="mb-1 flex items-center gap-1.5 rounded-md border border-line bg-surface px-2.5 py-1 text-xs">
           <CornerDownRight size={13} className="shrink-0 text-faint" />
           <span className="shrink-0 text-faint">replying to</span>
+          {showAvatars && (
+            <UserAvatar username={replyTo.username} userId={replyTo.userId} size={16} />
+          )}
           <span
             className="shrink-0 font-medium text-accent"
             style={{ color: userColor(replyTo.username, "var(--accent)") }}
@@ -681,7 +686,14 @@ export default function Composer({
                         <span className="truncate font-mono text-xs">:{emoji.name}:</span>
                       </>
                     ) : (
-                      <span className="truncate">{item.label}</span>
+                      <>
+                        {showAvatars &&
+                          state.trigger === "@" &&
+                          !groupMentions.some((g) => g === item.value) && (
+                            <UserAvatar username={item.label} size={16} />
+                          )}
+                        <span className="truncate">{item.label}</span>
+                      </>
                     )}
                   </TriggerMenuItem>
                 );

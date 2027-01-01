@@ -123,15 +123,17 @@ func (s *Server) setSession(c *gin.Context, userID int64) error {
 
 func (s *Server) sessionUser(id string) (User, bool) {
 	var u User
+	var avatar string
 	var inactive int
 	err := s.db.QueryRow(
-		`SELECT u.id, u.username, u.created_at, u.status, u.inactive FROM sessions s JOIN users u ON u.id = s.user_id
+		`SELECT u.id, u.username, u.created_at, u.status, u.avatar, u.inactive FROM sessions s JOIN users u ON u.id = s.user_id
 		 WHERE s.id = ? AND s.expires_at > ? AND u.inactive = 0`,
 		id, time.Now().Unix(),
-	).Scan(&u.ID, &u.Username, &u.CreatedAt, &u.Status, &inactive)
+	).Scan(&u.ID, &u.Username, &u.CreatedAt, &u.Status, &avatar, &inactive)
 	if err != nil {
 		return User{}, false
 	}
+	u.Avatar = avatarURL(avatar)
 	u.Inactive = inactive != 0
 	u.Trusted = s.cfg.trusted(u.Username)
 	return u, true
@@ -200,11 +202,12 @@ func (s *Server) handleLogin(c *gin.Context) {
 		return
 	}
 	var u User
+	var avatar string
 	var inactive int
 	err := s.db.QueryRow(
-		`SELECT id, username, pass_hash, created_at, status, inactive FROM users WHERE username = ?`,
+		`SELECT id, username, pass_hash, created_at, status, avatar, inactive FROM users WHERE username = ?`,
 		req.Username,
-	).Scan(&u.ID, &u.Username, &u.PassHash, &u.CreatedAt, &u.Status, &inactive)
+	).Scan(&u.ID, &u.Username, &u.PassHash, &u.CreatedAt, &u.Status, &avatar, &inactive)
 	if err != nil || !checkPassword(req.Password, u.PassHash) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid username or password"})
 		return
@@ -216,6 +219,7 @@ func (s *Server) handleLogin(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
 	}
+	u.Avatar = avatarURL(avatar)
 	u.Inactive = false
 	u.Trusted = s.cfg.trusted(u.Username)
 	s.finishAuth(c, u, inactive != 0)
@@ -297,6 +301,7 @@ type userSummary struct {
 	ID       int64  `json:"id"`
 	Username string `json:"username"`
 	Status   string `json:"status,omitempty"`
+	Avatar   string `json:"avatar,omitempty"`
 	Inactive bool   `json:"inactive,omitempty"`
 }
 
@@ -306,7 +311,7 @@ func (s *Server) handleUsers(c *gin.Context) {
 			s.hub.broadcastPresence()
 		}
 	}
-	rows, err := s.db.Query(`SELECT id, username, status, inactive FROM users ORDER BY username`)
+	rows, err := s.db.Query(`SELECT id, username, status, avatar, inactive FROM users ORDER BY username`)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 		return
@@ -315,11 +320,13 @@ func (s *Server) handleUsers(c *gin.Context) {
 	users := []userSummary{}
 	for rows.Next() {
 		var u userSummary
+		var avatar string
 		var inactive int
-		if err := rows.Scan(&u.ID, &u.Username, &u.Status, &inactive); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.Status, &avatar, &inactive); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "db"})
 			return
 		}
+		u.Avatar = avatarURL(avatar)
 		u.Inactive = inactive != 0
 		users = append(users, u)
 	}
