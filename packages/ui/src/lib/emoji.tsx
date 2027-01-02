@@ -1,4 +1,5 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { cn } from "cn";
 import { useServer } from "./server";
 import type { CustomEmoji } from "./types";
 
@@ -266,7 +267,60 @@ export function searchEmojis(
 }
 
 const codeSpanRe = /(```[\s\S]*?```|`[^`\n]+`)/g;
-const shortcodeRe = /:([a-z0-9_+-]{1,32}):/gi;
+const shortcodeRe = /:([a-z0-9_+-]{1,80}):/gi;
+
+export function CustomEmojiGraphic({
+  url,
+  size = "sm",
+  className,
+}: {
+  url: string;
+  size?: "sm" | "md";
+  className?: string;
+}) {
+  const server = useServer();
+  const [broken, setBroken] = useState(false);
+
+  useEffect(() => {
+    setBroken(false);
+  }, [url]);
+
+  const box = size === "md" ? "size-5" : "size-4";
+
+  if (broken) {
+    return (
+      <span
+        aria-hidden="true"
+        className={cn(
+          "inline-flex shrink-0 items-center justify-center rounded-sm bg-surface/80 font-mono text-[0.65rem] leading-none text-faint",
+          box,
+          className,
+        )}
+      >
+        :
+      </span>
+    );
+  }
+
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "inline-flex shrink-0 items-center justify-center overflow-hidden",
+        box,
+        className,
+      )}
+    >
+      <img
+        src={server.mediaUrl(url)}
+        alt=""
+        loading="lazy"
+        onError={() => setBroken(true)}
+        className="max-h-full max-w-full object-contain"
+      />
+    </span>
+  );
+}
 
 export function emojiToken(item: EmojiItem): string {
   return item.kind === "custom" ? `:${item.name}:` : item.char;

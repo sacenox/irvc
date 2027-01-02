@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   EyeOff,
   MessageSquare,
@@ -11,8 +11,8 @@ import {
   X,
 } from "lucide-react";
 import { Toolbar, ToolbarButton, ToolbarSeparator } from "@ui-sdk/react/toolbar";
-import { Button, IconButton, Popover, PopoverContent, PopoverTrigger } from "../ui";
-import type { EmojiItem } from "../lib/emoji";
+import { Button, IconButton, Popover, PopoverContent } from "../ui";
+import { emojiToken, type EmojiItem } from "../lib/emoji";
 import type { Message, Reaction } from "../lib/types";
 import EmojiPicker from "./EmojiPicker";
 
@@ -20,6 +20,8 @@ const quickReactions: { key: Reaction; label: string }[] = [
   { key: "👍", label: "+1" },
   { key: "👎", label: "-1" },
 ];
+
+const pickerDesiredHeight = 320;
 
 export default function MessageActions({
   message,
@@ -49,10 +51,30 @@ export default function MessageActions({
   onClose: () => void;
 }) {
   const [showPicker, setShowPicker] = useState(false);
+  const [pickerSide, setPickerSide] = useState<"top" | "bottom">("bottom");
   const moreReactions = useRef<HTMLButtonElement>(null);
 
+  useEffect(() => {
+    setShowPicker(false);
+  }, [message.id]);
+
+  function openPicker() {
+    const rect = anchor.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom - 12;
+    const spaceAbove = rect.top - 12;
+    setPickerSide(spaceBelow >= pickerDesiredHeight || spaceBelow >= spaceAbove ? "bottom" : "top");
+    setShowPicker(true);
+  }
+
+  function backToActions() {
+    setShowPicker(false);
+    requestAnimationFrame(() => {
+      moreReactions.current?.focus();
+    });
+  }
+
   function pickEmojiReaction(item: EmojiItem) {
-    onReact(item.kind === "custom" ? `:${item.name}:` : item.char);
+    onReact(emojiToken(item));
     setShowPicker(false);
     onClose();
   }
@@ -63,6 +85,11 @@ export default function MessageActions({
       modal={false}
       onOpenChange={(next, details) => {
         if (next) return;
+        if (details.reason === "escape-key" && showPicker) {
+          details.cancel();
+          backToActions();
+          return;
+        }
         if (
           details.reason === "outside-press" &&
           details.event?.target instanceof Node &&
@@ -76,122 +103,115 @@ export default function MessageActions({
     >
       <PopoverContent
         anchor={anchor}
-        side="bottom"
+        side={showPicker ? pickerSide : "bottom"}
         align="end"
         sideOffset={4}
         collisionPadding={8}
         finalFocus={anchor}
-        aria-label="message actions"
-        className="w-max max-w-[calc(100vw-1rem)] p-1.5"
+        aria-label={showPicker ? "emoji picker" : "message actions"}
+        className={showPicker ? "p-0" : "w-max max-w-[calc(100vw-1rem)] p-1.5"}
       >
-        <Toolbar aria-label="message actions" className="flex flex-wrap items-center gap-1">
-          {quickReactions.map(({ key, label }) => (
+        {showPicker ? (
+          <EmojiPicker
+            onPick={pickEmojiReaction}
+            onBack={backToActions}
+            backLabel="back to message actions"
+            onClose={onClose}
+          />
+        ) : (
+          <Toolbar aria-label="message actions" className="flex flex-wrap items-center gap-1">
+            {quickReactions.map(({ key, label }) => (
+              <ToolbarButton
+                key={key}
+                render={
+                  <IconButton
+                    label={`react ${label}`}
+                    size="sm"
+                    className="size-9"
+                    onClick={() => onReact(key)}
+                  >
+                    <span className="text-base leading-none">{key}</span>
+                  </IconButton>
+                }
+              />
+            ))}
             <ToolbarButton
-              key={key}
               render={
                 <IconButton
-                  label={`react ${label}`}
+                  ref={moreReactions}
+                  label="more reactions"
                   size="sm"
                   className="size-9"
-                  onClick={() => onReact(key)}
+                  onClick={openPicker}
                 >
-                  <span className="text-base leading-none">{key}</span>
+                  <SmilePlus />
                 </IconButton>
               }
             />
-          ))}
-          <Popover open={showPicker} onOpenChange={setShowPicker}>
-            <PopoverTrigger
-              render={
-                <ToolbarButton
-                  render={
-                    <IconButton
-                      ref={moreReactions}
-                      label="more reactions"
-                      size="sm"
-                      className="size-9"
-                    >
-                      <SmilePlus />
-                    </IconButton>
-                  }
-                />
-              }
-            />
-            <PopoverContent
-              side="bottom"
-              align="end"
-              sideOffset={6}
-              collisionPadding={8}
-              finalFocus={() => moreReactions.current}
-              aria-label="emoji picker"
-              className="p-0"
-            >
-              <EmojiPicker onPick={pickEmojiReaction} onClose={() => setShowPicker(false)} />
-            </PopoverContent>
-          </Popover>
-          <ToolbarSeparator className="mx-1 h-6 w-px bg-line" />
-          {onReply && (
-            <ToolbarButton
-              render={
-                <Button size="sm" variant="ghost" onClick={onReply}>
-                  <Reply /> reply
-                </Button>
-              }
-            />
-          )}
-          {onThread && (
-            <ToolbarButton
-              render={
-                <Button size="sm" variant="ghost" onClick={onThread}>
-                  <MessageSquare /> thread
-                </Button>
-              }
-            />
-          )}
-          <ToolbarButton
-            render={
-              <Button size="sm" variant="ghost" onClick={onPin}>
-                {pinned ? <PinOff /> : <Pin />} {pinned ? "unpin" : "pin"}
-              </Button>
-            }
-          />
-          {own && (
-            <>
-              <ToolbarSeparator className="mx-1 h-6 w-px bg-line" />
+            <ToolbarSeparator className="mx-1 h-6 w-px bg-line" />
+            {onReply && (
               <ToolbarButton
                 render={
-                  <Button size="sm" variant="ghost" onClick={onEdit}>
-                    <Pencil /> edit
+                  <Button size="sm" variant="ghost" onClick={onReply}>
+                    <Reply /> reply
                   </Button>
                 }
               />
-              {message.preview?.kind === "card" && (
+            )}
+            {onThread && (
+              <ToolbarButton
+                render={
+                  <Button size="sm" variant="ghost" onClick={onThread}>
+                    <MessageSquare /> thread
+                  </Button>
+                }
+              />
+            )}
+            <ToolbarButton
+              render={
+                <Button size="sm" variant="ghost" onClick={onPin}>
+                  {pinned ? <PinOff /> : <Pin />} {pinned ? "unpin" : "pin"}
+                </Button>
+              }
+            />
+            {own && (
+              <>
+                <ToolbarSeparator className="mx-1 h-6 w-px bg-line" />
                 <ToolbarButton
                   render={
-                    <Button size="sm" variant="ghost" onClick={onRemovePreview}>
-                      <EyeOff /> remove preview
+                    <Button size="sm" variant="ghost" onClick={onEdit}>
+                      <Pencil /> edit
                     </Button>
                   }
                 />
-              )}
-              <ToolbarButton
-                render={
-                  <Button size="sm" variant="danger" onClick={onDelete}>
-                    <Trash2 /> delete
-                  </Button>
-                }
-              />
-            </>
-          )}
-          <ToolbarSeparator className="mx-1 h-6 w-px bg-line" />
-          <ToolbarButton
-            render={
-              <IconButton label="close message actions" size="sm" onClick={onClose}>
-                <X />
-              </IconButton>
-            }
-          />
-        </Toolbar>
+                {message.preview?.kind === "card" && (
+                  <ToolbarButton
+                    render={
+                      <Button size="sm" variant="ghost" onClick={onRemovePreview}>
+                        <EyeOff /> remove preview
+                      </Button>
+                    }
+                  />
+                )}
+                <ToolbarButton
+                  render={
+                    <Button size="sm" variant="danger" onClick={onDelete}>
+                      <Trash2 /> delete
+                    </Button>
+                  }
+                />
+              </>
+            )}
+            <ToolbarSeparator className="mx-1 h-6 w-px bg-line" />
+            <ToolbarButton
+              render={
+                <IconButton label="close message actions" size="sm" onClick={onClose}>
+                  <X />
+                </IconButton>
+              }
+            />
+          </Toolbar>
+        )}
       </PopoverContent>
     </Popover>
   );

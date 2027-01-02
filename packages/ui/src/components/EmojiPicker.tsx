@@ -1,16 +1,16 @@
 import { useMemo, useState } from "react";
-import { X } from "lucide-react";
+import { ChevronLeft, X } from "lucide-react";
 import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
 import { cn } from "cn";
 import { IconButton, TextInput } from "../ui";
 import {
+  CustomEmojiGraphic,
   searchEmojis,
   standardEmojis,
   useEmojis,
   type EmojiCategory,
   type EmojiItem,
 } from "../lib/emoji";
-import { useServer } from "../lib/server";
 
 const baseCategories: { id: "all" | EmojiCategory; label: string }[] = [
   { id: "all", label: "all" },
@@ -26,13 +26,18 @@ const baseCategories: { id: "all" | EmojiCategory; label: string }[] = [
 export default function EmojiPicker({
   onPick,
   onClose,
+  onBack,
+  backLabel = "back",
+  embedded = false,
   className,
 }: {
   onPick: (item: EmojiItem) => void;
   onClose: () => void;
+  onBack?: () => void;
+  backLabel?: string;
+  embedded?: boolean;
   className?: string;
 }) {
-  const server = useServer();
   const { custom, showCustom } = useEmojis();
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<"all" | EmojiCategory>("all");
@@ -64,11 +69,19 @@ export default function EmojiPicker({
   return (
     <div
       className={cn(
-        "flex h-80 max-h-[min(20rem,var(--available-height,calc(100dvh-5rem)))] w-80 max-w-[calc(100vw-1rem)] flex-col overflow-hidden",
+        "flex flex-col overflow-hidden",
+        embedded
+          ? "h-56 max-h-[min(14rem,42dvh)] w-full min-w-0"
+          : "h-80 max-h-[min(20rem,var(--available-height,calc(100dvh-5rem)))] w-80 max-w-[calc(100vw-1rem)]",
         className,
       )}
     >
       <div className="flex shrink-0 items-center gap-1.5 border-b border-line p-2">
+        {onBack && (
+          <IconButton label={backLabel} size="sm" className="size-8 shrink-0" onClick={onBack}>
+            <ChevronLeft size={14} />
+          </IconButton>
+        )}
         <TextInput
           autoFocus
           value={query}
@@ -77,15 +90,26 @@ export default function EmojiPicker({
             if (e.key === "Enter" && items.length > 0) {
               e.preventDefault();
               onPick(items[0]);
+            } else if (e.key === "Escape" && embedded) {
+              e.preventDefault();
+              e.stopPropagation();
+              onClose();
             }
           }}
           placeholder="search emojis…"
           aria-label="search emojis"
-          className="h-8 text-base md:text-xs"
+          className="h-8 min-w-0 flex-1 text-base md:text-xs"
         />
-        <IconButton label="close emoji picker" size="sm" className="size-8" onClick={onClose}>
-          <X size={14} />
-        </IconButton>
+        {!embedded && (
+          <IconButton
+            label="close emoji picker"
+            size="sm"
+            className="size-8 shrink-0"
+            onClick={onClose}
+          >
+            <X size={14} />
+          </IconButton>
+        )}
       </div>
 
       {!query.trim() && (
@@ -110,9 +134,21 @@ export default function EmojiPicker({
         </ToggleGroup>
       )}
 
-      <div className="grid min-h-0 flex-1 grid-cols-8 content-start gap-1 overflow-y-auto p-2">
+      <div
+        className={cn(
+          "grid min-h-0 flex-1 content-start gap-1 overflow-x-hidden overflow-y-auto p-2",
+          embedded ? "grid-cols-6" : "grid-cols-8",
+        )}
+      >
         {items.length === 0 ? (
-          <div className="col-span-8 py-6 text-center text-xs text-faint">no matching emojis</div>
+          <div
+            className={cn(
+              "py-6 text-center text-xs text-faint",
+              embedded ? "col-span-6" : "col-span-8",
+            )}
+          >
+            no matching emojis
+          </div>
         ) : (
           items.map((item) => (
             <button
@@ -121,15 +157,10 @@ export default function EmojiPicker({
               title={`:${item.name}:`}
               aria-label={`:${item.name}:`}
               onClick={() => onPick(item)}
-              className="flex size-8 items-center justify-center rounded text-lg transition-colors hover:bg-surface focus:bg-surface"
+              className="flex h-8 w-full min-w-0 items-center justify-center rounded text-lg transition-colors hover:bg-surface focus:bg-surface"
             >
               {item.kind === "custom" ? (
-                <img
-                  src={server.mediaUrl(item.url)}
-                  alt={`:${item.name}:`}
-                  loading="lazy"
-                  className="size-5 object-contain"
-                />
+                <CustomEmojiGraphic url={item.url} size="md" />
               ) : (
                 <span className="leading-none">{item.char}</span>
               )}
