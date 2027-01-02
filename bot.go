@@ -134,17 +134,19 @@ func (s *Server) bearerUser(header string) (User, bool) {
 		return s.sessionUser(id)
 	}
 	var u User
+	var avatar string
 	var lastLoginAt int64
 	var inactive int
 	err := s.db.QueryRow(
-		`SELECT u.id, u.username, u.created_at, u.status, u.last_login_at, u.inactive
+		`SELECT u.id, u.username, u.created_at, u.status, u.avatar, u.last_login_at, u.inactive
 		 FROM bot_tokens t JOIN users u ON u.id = t.user_id
 		 WHERE t.token_hash = ? AND u.pass_hash = ''`,
 		hashBotToken(token),
-	).Scan(&u.ID, &u.Username, &u.CreatedAt, &u.Status, &lastLoginAt, &inactive)
+	).Scan(&u.ID, &u.Username, &u.CreatedAt, &u.Status, &avatar, &lastLoginAt, &inactive)
 	if err != nil {
 		return User{}, false
 	}
+	u.Avatar = avatarURL(avatar)
 	now := time.Now().Unix()
 	if inactive != 0 {
 		if _, err := s.db.Exec(`UPDATE users SET last_login_at = ?, inactive = 0 WHERE id = ?`, now, u.ID); err == nil {

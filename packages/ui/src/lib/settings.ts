@@ -76,6 +76,7 @@ export interface Settings {
   monoFont: MonoFont;
   showCustomEmojis: boolean;
   emojiAutocomplete: boolean;
+  showAvatars: boolean;
 }
 
 export const defaultSettings: Settings = {
@@ -99,6 +100,7 @@ export const defaultSettings: Settings = {
   monoFont: "jetbrains-mono",
   showCustomEmojis: true,
   emojiAutocomplete: true,
+  showAvatars: false,
 };
 
 const key = "irvc.settings";
@@ -124,6 +126,7 @@ export function normalizeSettings(raw: Partial<Settings>): Settings {
     fontSize: clampFontSize(merged.fontSize),
     font: merged.font in uiFontStacks ? merged.font : defaultSettings.font,
     monoFont: merged.monoFont in monoFontStacks ? merged.monoFont : defaultSettings.monoFont,
+    showAvatars: merged.showAvatars === true,
   };
 }
 

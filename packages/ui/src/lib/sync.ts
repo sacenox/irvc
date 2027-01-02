@@ -16,6 +16,7 @@ const syncedKeys = [
   "collapsePreviews",
   "showCustomEmojis",
   "emojiAutocomplete",
+  "showAvatars",
   "joinSound",
   "ringSound",
 ] as const;

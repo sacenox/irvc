@@ -228,6 +228,7 @@ func (s *Server) handleMedia(c *gin.Context) {
 		return
 	}
 	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Cache-Control", "private, max-age=31536000, immutable")
 	detected := http.DetectContentType(head[:n])
 	if _, ok := mediaExt[detected]; ok && inlineMediaExt(filepath.Ext(name)) {
 		c.Header("Content-Type", detected)
@@ -284,6 +285,14 @@ func (s *Server) removeOrphanedMedia(names map[string]bool) {
 			return
 		}
 		if emoji {
+			continue
+		}
+		var avatar bool
+		if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM users WHERE avatar = ?)`, name).Scan(&avatar); err != nil {
+			log.Printf("check avatar media: %v", err)
+			return
+		}
+		if avatar {
 			continue
 		}
 		if err := os.Remove(filepath.Join(s.cfg.MediaDir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {

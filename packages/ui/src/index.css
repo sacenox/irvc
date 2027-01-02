@@ -160,6 +160,11 @@
   .input-lg {
     @apply h-11 text-base;
   }
+  .composer-input::placeholder {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 
   .menu {
     @apply min-w-44 rounded-lg border border-line bg-raised p-1 text-fg shadow-xl outline-none;
@@ -448,11 +453,76 @@
     display: inline-block;
     height: 1.25em;
     width: auto;
+    max-width: 2.5em;
     margin: 0 0.06em;
     vertical-align: -0.25em;
     border: 0;
     border-radius: 0;
     object-fit: contain;
+  }
+
+  .avatar {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    overflow: hidden;
+    border-radius: 4px;
+    background: var(--surface);
+    color: var(--muted);
+    font-weight: 600;
+    line-height: 1;
+    user-select: none;
+  }
+  .avatar::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 15%, transparent);
+    pointer-events: none;
+  }
+  .dark .avatar::after {
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 18%, transparent);
+  }
+  .avatar-speaking {
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+
+  .avatar-crop-stage {
+    background-image:
+      linear-gradient(45deg, var(--surface) 25%, transparent 25%),
+      linear-gradient(-45deg, var(--surface) 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, var(--surface) 75%),
+      linear-gradient(-45deg, transparent 75%, var(--surface) 75%);
+    background-size: 16px 16px;
+    background-position:
+      0 0,
+      0 8px,
+      8px -8px,
+      -8px 0;
+  }
+  .avatar-crop-grid {
+    background-image:
+      linear-gradient(
+        to right,
+        transparent 33.1%,
+        color-mix(in srgb, var(--fg) 22%, transparent) 33.3%,
+        transparent 33.6%,
+        transparent 66.4%,
+        color-mix(in srgb, var(--fg) 22%, transparent) 66.6%,
+        transparent 66.9%
+      ),
+      linear-gradient(
+        to bottom,
+        transparent 33.1%,
+        color-mix(in srgb, var(--fg) 22%, transparent) 33.3%,
+        transparent 33.6%,
+        transparent 66.4%,
+        color-mix(in srgb, var(--fg) 22%, transparent) 66.6%,
+        transparent 66.9%
+      );
   }
 }
 

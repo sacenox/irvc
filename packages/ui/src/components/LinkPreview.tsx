@@ -17,10 +17,12 @@ export default function LinkPreview({
   preview,
   collapsed,
   onToggle,
+  className = "pl-5 md:pl-8",
 }: {
   preview: Preview;
   collapsed: boolean;
   onToggle: () => void;
+  className?: string;
 }) {
   const server = useServer();
   const site = preview.site || host(preview.url);
@@ -36,7 +38,7 @@ export default function LinkPreview({
   }, [preview.url, preview.video?.url]);
 
   return (
-    <div className="pl-5 md:pl-8">
+    <div className={className}>
       <div className="flex max-w-md items-center gap-2">
         <button
           type="button"

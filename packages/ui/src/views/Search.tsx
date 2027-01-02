@@ -2,6 +2,7 @@ import { useMemo, useRef } from "react";
 import { MessageSquare, Search as SearchIcon, X } from "lucide-react";
 import { Button, Centered, IconButton, Select, Spinner, TextInput } from "../ui";
 import Markdown from "../components/Markdown";
+import { UserAvatar, useAvatars } from "../lib/avatars";
 import { byName, isChat } from "../lib/channels";
 import { userColor } from "../lib/scheme";
 import { Time } from "../lib/time";
@@ -54,6 +55,7 @@ export default function Search({
   onOpen: (result: SearchResult) => void;
   active?: boolean;
 }) {
+  const { enabled: showAvatars } = useAvatars();
   const inputRef = useRef<HTMLInputElement>(null);
 
   const channelOptions = useMemo(() => {
@@ -176,6 +178,7 @@ export default function Search({
                   onClick={() => onOpen(result)}
                   className="flex w-full items-center gap-2 text-left text-sm"
                 >
+                  {showAvatars && <UserAvatar username={m.username} userId={m.userId} size={16} />}
                   <span
                     className="shrink-0 font-medium"
                     style={{ color: userColor(m.username, "var(--accent)") }}

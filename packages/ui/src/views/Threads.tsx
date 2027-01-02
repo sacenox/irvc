@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { Maximize2, MessageSquare } from "lucide-react";
 import { Button, Centered, IconButton, Select, Spinner } from "../ui";
 import Markdown from "../components/Markdown";
+import { UserAvatar, useAvatars } from "../lib/avatars";
 import { byName, isChat } from "../lib/channels";
 import { userColor } from "../lib/scheme";
 import { Time } from "../lib/time";
@@ -34,6 +35,7 @@ export default function Threads({
   onLoadOlder: () => void;
   onOpen: (item: ThreadItem, fullView?: boolean) => void;
 }) {
+  const { enabled: showAvatars } = useAvatars();
   const channelOptions = useMemo(() => {
     const texts = channels.filter((c) => c.type === "text").sort(byName);
     const dms = channels.filter((c) => c.type === "dm" || c.type === "group").sort(byName);
@@ -96,8 +98,15 @@ export default function Threads({
                   <button
                     type="button"
                     onClick={() => onOpen(item, false)}
-                    className="flex min-w-0 flex-1 items-baseline gap-2 text-left text-sm"
+                    className={
+                      showAvatars
+                        ? "flex min-w-0 flex-1 items-center gap-2 text-left text-sm"
+                        : "flex min-w-0 flex-1 items-baseline gap-2 text-left text-sm"
+                    }
                   >
+                    {showAvatars && (
+                      <UserAvatar username={m.username} userId={m.userId} size={16} />
+                    )}
                     <span
                       className="shrink-0 font-semibold"
                       style={{ color: userColor(m.username, "var(--accent)") }}
@@ -136,7 +145,15 @@ export default function Threads({
                   </div>
                 )}
                 <div className="flex items-center gap-1.5 pt-1.5 text-xs">
-                  <MessageSquare size={13} className="shrink-0 text-accent" />
+                  {showAvatars && m.threadUsers && m.threadUsers.length > 0 ? (
+                    <span className="inline-flex shrink-0 items-center gap-0.5">
+                      {m.threadUsers.slice(0, 3).map((name) => (
+                        <UserAvatar key={name} username={name} size={16} />
+                      ))}
+                    </span>
+                  ) : (
+                    <MessageSquare size={13} className="shrink-0 text-accent" />
+                  )}
                   <span className="shrink-0 font-medium tabular-nums text-accent">
                     {count} {count === 1 ? "reply" : "replies"}
                   </span>

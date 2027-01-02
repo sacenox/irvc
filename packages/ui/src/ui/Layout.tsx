@@ -3,15 +3,17 @@ import { cn } from "cn";
 
 export function Section({
   label,
+  id,
   className,
   children,
 }: {
   label: string;
+  id?: string;
   className?: string;
   children: ReactNode;
 }) {
   return (
-    <section className={cn("space-y-2", className)}>
+    <section id={id} className={cn("space-y-2", className)}>
       <h2 className="section-label px-0">{label}</h2>
       <div className="space-y-1">{children}</div>
     </section>
