@@ -40,6 +40,8 @@ export interface ServerClient {
   fetchEmojis: () => Promise<{ enabled: boolean; emojis: CustomEmoji[] }>;
   uploadEmoji: (name: string, file: File) => Promise<CustomEmoji>;
   deleteEmoji: (name: string) => Promise<void>;
+  uploadAvatar: (file: Blob, filename?: string) => Promise<User>;
+  deleteAvatar: () => Promise<User>;
   mediaUrl: (path: string) => string;
   wsUrl: () => string;
   inviteUrl: (token: string) => string;
@@ -203,6 +205,27 @@ export function createServerClient(options: ServerClientOptions): ServerClient {
     await api(`/emojis/${encodeURIComponent(name)}`, { method: "DELETE" });
   }
 
+  async function uploadAvatar(file: Blob, filename = "avatar.png"): Promise<User> {
+    const form = new FormData();
+    form.append("file", file, filename);
+    const res = await fetch(`${apiBase}/me/avatar`, {
+      method: "PUT",
+      credentials,
+      body: form,
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({ error: res.statusText }))) as {
+        error?: string;
+      };
+      throw new ApiError(body.error ?? "avatar upload failed", res.status);
+    }
+    return res.json() as Promise<User>;
+  }
+
+  async function deleteAvatar(): Promise<User> {
+    return api<User>("/me/avatar", { method: "DELETE" });
+  }
+
   function mediaUrl(path: string): string {
     if (!path || absoluteUrlRe.test(path)) return path;
     if (origin !== "" && path.startsWith("/")) return `${origin}${path}`;
@@ -242,6 +265,8 @@ export function createServerClient(options: ServerClientOptions): ServerClient {
     fetchEmojis,
     uploadEmoji,
     deleteEmoji,
+    uploadAvatar,
+    deleteAvatar,
     mediaUrl,
     wsUrl,
     inviteUrl,

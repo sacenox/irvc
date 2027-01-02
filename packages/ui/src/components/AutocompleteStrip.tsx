@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { cn } from "cn";
+import { UserAvatar, useAvatars } from "../lib/avatars";
 import { CustomEmojiGraphic, type EmojiItem } from "../lib/emoji";
 
 export type AutocompleteOption =
@@ -8,6 +9,7 @@ export type AutocompleteOption =
       kind: "mention";
       label: string;
       insertText: string;
+      showAvatar?: boolean;
     }
   | {
       id: string;
@@ -36,6 +38,7 @@ export default function AutocompleteStrip({
   className?: string;
   pillClassName?: string;
 }) {
+  const { enabled: showAvatars } = useAvatars();
   const stripRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
@@ -119,12 +122,17 @@ export default function AutocompleteStrip({
                 <span className="min-w-0 truncate font-mono">:{option.label}:</span>
               </>
             ) : (
-              <span className="flex min-w-0 items-center">
-                <span aria-hidden="true" className="shrink-0 opacity-65">
-                  @
+              <>
+                {showAvatars && option.showAvatar && (
+                  <UserAvatar username={option.label} size={16} />
+                )}
+                <span className="flex min-w-0 items-center">
+                  <span aria-hidden="true" className="shrink-0 opacity-65">
+                    @
+                  </span>
+                  <bdi className="min-w-0 truncate">{option.label}</bdi>
                 </span>
-                <bdi className="min-w-0 truncate">{option.label}</bdi>
-              </span>
+              </>
             )}
           </button>
         );

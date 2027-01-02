@@ -50,6 +50,7 @@ import {
   VoiceMarks,
 } from "../ui";
 import { byName } from "../lib/channels";
+import { UserAvatar, useAvatars } from "../lib/avatars";
 import {
   EmojiText,
   emojiToken,
@@ -115,6 +116,7 @@ interface Props {
   settingsOpen?: boolean;
   showVoiceBar?: boolean;
   onOpenSettings: () => void;
+  onOpenProfile?: () => void;
   onLogout: () => void;
 }
 
@@ -157,10 +159,12 @@ export default function Sidebar({
   settingsOpen = false,
   showVoiceBar = true,
   onOpenSettings,
+  onOpenProfile,
   onLogout,
 }: Props) {
   const server = useServer();
   const active = useServerActive();
+  const { enabled: showAvatars } = useAvatars();
   const [creating, setCreating] = useState<"text" | "voice" | null>(null);
   const [showUsers, setShowUsers] = useState(true);
   const [statusOpen, setStatusOpen] = useState(false);
@@ -285,7 +289,15 @@ export default function Sidebar({
           {dms.map((c) => (
             <ChannelRow
               key={c.id}
-              icon={c.type === "group" ? <Users size={14} /> : <AtSign size={14} />}
+              icon={
+                c.type === "group" ? (
+                  <Users size={14} />
+                ) : showAvatars ? (
+                  <UserAvatar username={c.name} size={20} />
+                ) : (
+                  <AtSign size={14} />
+                )
+              }
               name={c.name}
               badge={unread[c.id]}
               mentionCount={channelMentions?.[c.id]}
@@ -352,6 +364,17 @@ export default function Sidebar({
           )}
         </div>
         <div className="flex shrink-0 items-center gap-1.5 rounded-md px-1 py-1">
+          {showAvatars && (
+            <button
+              type="button"
+              aria-label="edit profile avatar"
+              title="edit profile avatar"
+              onClick={onOpenProfile ?? onOpenSettings}
+              className="inline-flex shrink-0 items-center justify-center rounded p-0.5 transition-colors hover:bg-raised"
+            >
+              <UserAvatar username={username} size={20} />
+            </button>
+          )}
           <button
             ref={statusTriggerRef}
             type="button"
@@ -364,7 +387,7 @@ export default function Sidebar({
               statusOpen && "bg-raised",
             )}
           >
-            <Dot on />
+            {!showAvatars && <Dot on />}
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm text-fg">{username}</span>
               <span className={cn("block truncate text-xs", status ? "text-muted" : "text-faint")}>
@@ -507,6 +530,7 @@ function VoiceRow({
   showVoiceBar: boolean;
   onDelete?: () => void;
 }) {
+  const { enabled: showAvatars } = useAvatars();
   const active = voice.channel?.id === channel.id;
   if (active && showVoiceBar)
     return (
@@ -548,7 +572,7 @@ function VoiceRow({
         <ul className="space-y-0.5 pb-1 pl-7">
           {occupants.map((o) => (
             <li key={o.name} className="flex items-center gap-2 text-sm text-muted">
-              <Dot on={false} />
+              {showAvatars ? <UserAvatar username={o.name} size={20} /> : <Dot on={false} />}
               <span className="min-w-0 flex-1 truncate" style={{ color: userColor(o.name) }}>
                 {o.name}
               </span>
@@ -570,6 +594,7 @@ function UserList({
   online: Set<string>;
   onSelectUser: (u: UserSummary) => void;
 }) {
+  const { enabled: showAvatars } = useAvatars();
   const sorted = users
     .filter((u) => !u.inactive)
     .sort(
@@ -579,37 +604,51 @@ function UserList({
     );
   return (
     <ul className="space-y-0.5">
-      {sorted.map((u) => (
-        <li key={u.id}>
-          <button
-            type="button"
-            onClick={() => onSelectUser(u)}
-            className={cn(
-              "row w-full",
-              u.status && "items-start py-1.5",
-              !online.has(u.username) && "text-faint",
-            )}
-          >
-            <Dot on={online.has(u.username)} className={u.status ? "mt-1.5" : undefined} />
-            <span className="min-w-0 flex-1">
-              <span
-                className="block truncate"
-                style={online.has(u.username) ? { color: userColor(u.username) } : undefined}
-              >
-                {u.username}
-              </span>
-              {u.status && (
-                <span
-                  className="block truncate text-xs text-faint"
-                  title={formatEmojiPlain(u.status)}
-                >
-                  <EmojiText text={u.status} />
-                </span>
+      {sorted.map((u) => {
+        const isOnline = online.has(u.username);
+        return (
+          <li key={u.id}>
+            <button
+              type="button"
+              onClick={() => onSelectUser(u)}
+              className={cn(
+                "row w-full",
+                u.status && "items-start py-1.5",
+                !isOnline && "text-faint",
               )}
-            </span>
-          </button>
-        </li>
-      ))}
+            >
+              {showAvatars ? (
+                <UserAvatar
+                  username={u.username}
+                  userId={u.id}
+                  size={20}
+                  offline={!isOnline}
+                  className={u.status ? "mt-0.5" : undefined}
+                />
+              ) : (
+                <Dot on={isOnline} className={u.status ? "mt-1.5" : undefined} />
+              )}
+              <span className="min-w-0 flex-1">
+                <span
+                  className="block truncate"
+                  style={isOnline ? { color: userColor(u.username) } : undefined}
+                >
+                  {u.username}
+                </span>
+                {u.status && (
+                  <span
+                    className="block truncate text-xs text-faint"
+                    title={formatEmojiPlain(u.status)}
+                  >
+                    <EmojiText text={u.status} />
+                  </span>
+                )}
+              </span>
+              {showAvatars && <Dot on={isOnline} className={u.status ? "mt-1.5" : undefined} />}
+            </button>
+          </li>
+        );
+      })}
     </ul>
   );
 }

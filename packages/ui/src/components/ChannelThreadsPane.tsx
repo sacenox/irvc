@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import { Maximize2, MessageSquare, X } from "lucide-react";
 import { Button, Centered, IconButton, Spinner } from "../ui";
+import { UserAvatar, useAvatars } from "../lib/avatars";
 import { userColor } from "../lib/scheme";
 import { Time } from "../lib/time";
 import type { ThreadItem } from "../lib/types";
@@ -34,6 +35,7 @@ export default function ChannelThreadsPane({
   onOpen: (item: ThreadItem, fullView?: boolean) => void;
   onClose: () => void;
 }) {
+  const { enabled: showAvatars } = useAvatars();
   return (
     <aside
       aria-label="channel threads"
@@ -81,8 +83,15 @@ export default function ChannelThreadsPane({
                   <button
                     type="button"
                     onClick={() => onOpen(item, false)}
-                    className="flex min-w-0 flex-1 items-baseline gap-2 text-left text-sm"
+                    className={
+                      showAvatars
+                        ? "flex min-w-0 flex-1 items-center gap-2 text-left text-sm"
+                        : "flex min-w-0 flex-1 items-baseline gap-2 text-left text-sm"
+                    }
                   >
+                    {showAvatars && (
+                      <UserAvatar username={m.username} userId={m.userId} size={16} />
+                    )}
                     <span
                       className="shrink-0 font-semibold"
                       style={{ color: userColor(m.username, "var(--accent)") }}
@@ -117,7 +126,15 @@ export default function ChannelThreadsPane({
                   </div>
                 )}
                 <div className="flex items-center gap-1.5 pt-1.5 text-xs">
-                  <MessageSquare size={13} className="shrink-0 text-accent" />
+                  {showAvatars && m.threadUsers && m.threadUsers.length > 0 ? (
+                    <span className="inline-flex shrink-0 items-center gap-0.5">
+                      {m.threadUsers.slice(0, 3).map((name) => (
+                        <UserAvatar key={name} username={name} size={16} />
+                      ))}
+                    </span>
+                  ) : (
+                    <MessageSquare size={13} className="shrink-0 text-accent" />
+                  )}
                   <span className="shrink-0 font-medium tabular-nums text-accent">
                     {count} {count === 1 ? "reply" : "replies"}
                   </span>

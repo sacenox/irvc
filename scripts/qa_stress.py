@@ -97,7 +97,7 @@ class ApiClient:
                 return None
             return json.loads(raw.decode("utf-8"))
 
-    def upload(self, path, field, filename, content_type, data, extra_fields=None):
+    def upload(self, path, field, filename, content_type, data, extra_fields=None, method="POST"):
         boundary = f"----irvcqa{secrets.token_hex(8)}"
         parts = []
         for k, v in (extra_fields or {}).items():
@@ -122,7 +122,7 @@ class ApiClient:
             f"{self.base_url}{path}",
             data=body,
             headers=headers,
-            method="POST",
+            method=method,
         )
         with urllib.request.urlopen(req, timeout=15) as resp:
             self._store_cookies(resp)
@@ -1945,7 +1945,7 @@ def run_suite(browser, base_url, world, out_dir, runner):
         tmp_emoji = out_dir / "_tmp_emoji.png"
         tmp_emoji.write_bytes(make_png(32, 32, (90, 180, 90), (140, 220, 140)))
         try:
-            browser.run("upload", 'input[type="file"][accept*="image/png"]', str(tmp_emoji))
+            browser.run("upload", 'input[aria-label="emoji image"]', str(tmp_emoji))
             browser.wait_for(
                 'return !![...document.querySelectorAll("button")].find(b => b.textContent.trim() === "add" && !b.disabled);',
                 label="add emoji button enabled",
@@ -2764,6 +2764,144 @@ def run_suite(browser, base_url, world, out_dir, runner):
         return f"channel overflow={ov_chan} (table={table_info['sw']}/{table_info['cw']}px), thread replies={t_metrics['listH']:.0f}px overflow={ov_thread}, mobile lightbox={mob_fit['width']:.0f}x{mob_fit['height']:.0f}"
 
     runner.check("viewport 390x844 mobile wide table and tall thread", check_mobile)
+
+    def check_user_avatars():
+        set_viewport(1280, 800)
+        bob_png = make_png(300, 180, (48, 128, 196), (92, 168, 224))
+        bob_res = world["bob"].upload(
+            "/api/v1/me/avatar", "file", "bob-avatar.png", "image/png", bob_png, method="PUT"
+        )
+        assert bob_res.get("avatar", "").startswith("/api/media/av_"), f"bob avatar upload failed: {bob_res}"
+        time.sleep(0.25)
+
+        default_off = browser.eval_json(
+            """
+            const avEls = document.querySelectorAll('[data-avatar]');
+            const avReqs = performance
+              .getEntriesByType('resource')
+              .filter(e => e.name.includes('/media/av_'));
+            return { avCount: avEls.length, avReqs: avReqs.length };
+            """
+        )
+        assert default_off["avCount"] == 0, f"expected 0 avatar DOM nodes when default off: {default_off}"
+        assert default_off["avReqs"] == 0, f"expected 0 avatar media requests when default off: {default_off}"
+
+        open_settings()
+        initial_checked = browser.eval_json(
+            """
+            const btn = [...document.querySelectorAll('button[role="switch"]')]
+              .find(b => b.closest('div,label')?.textContent?.includes('show avatars'));
+            if (!btn) throw new Error('show avatars switch not found');
+            const initial = btn.getAttribute('aria-checked');
+            btn.click();
+            return initial;
+            """
+        )
+        assert initial_checked == "false", f"show avatars should default false: {initial_checked}"
+        browser.wait_for(
+            """
+            const btn = [...document.querySelectorAll('button[role="switch"]')]
+              .find(b => b.closest('div,label')?.textContent?.includes('show avatars'));
+            return btn?.getAttribute('aria-checked') === 'true';
+            """,
+            label="show avatars toggle turned on",
+        )
+
+        alice_avatar_path = out_dir / "_tmp_alice_avatar.png"
+        alice_avatar_path.write_bytes(make_png(280, 200, (180, 72, 96), (220, 118, 140)))
+        browser.run("upload", '#settings-profile input[type="file"]', str(alice_avatar_path))
+        alice_avatar_path.unlink(missing_ok=True)
+        browser.wait_for(
+            """
+            return !![...document.querySelectorAll('#settings-profile button')]
+              .find(b => b.textContent?.trim().toLowerCase() === 'save avatar');
+            """,
+            label="cropper save avatar button visible",
+        )
+        browser.eval_json(
+            """
+            const saveBtn = [...document.querySelectorAll('#settings-profile button')]
+              .find(b => b.textContent?.trim().toLowerCase() === 'save avatar');
+            saveBtn.click();
+            return true;
+            """
+        )
+        browser.wait_for(
+            """
+            const img = document.querySelector('#settings-profile img[src*="/media/av_"]');
+            return !!img && img.complete && img.naturalWidth === 256 && img.naturalHeight === 256;
+            """,
+            timeout=10.0,
+            label="uploaded 256x256 avatar rendered in profile",
+        )
+
+        switch_channel("general", world["tall_root_id"])
+        browser.wait_for(
+            """
+            const imgs = [...document.querySelectorAll('[data-avatar] img')];
+            return imgs.length >= 2 && imgs.every(i => i.complete && i.naturalWidth > 0);
+            """,
+            timeout=10.0,
+            label="option 1 avatars rendered in channel and sidebar",
+        )
+        opt1 = browser.eval_json(
+            """
+            const msgAv = document.querySelector('main [data-msg-id] [data-avatar]');
+            const sbAv = document.querySelector('aside [data-avatar]');
+            const footerBtn = document.querySelector('aside button[aria-label="edit profile avatar"] [data-avatar]');
+            return {
+              msgW: msgAv ? Math.round(msgAv.getBoundingClientRect().width) : 0,
+              sbW: sbAv ? Math.round(sbAv.getBoundingClientRect().width) : 0,
+              footerW: footerBtn ? Math.round(footerBtn.getBoundingClientRect().width) : 0,
+            };
+            """
+        )
+        assert opt1["msgW"] == 28, f"expected 28px message avatar: {opt1}"
+        assert opt1["sbW"] == 20, f"expected 20px sidebar avatar: {opt1}"
+        assert opt1["footerW"] == 20, f"expected 20px footer avatar: {opt1}"
+        ov_desktop = assert_no_horizontal_overflow(browser, "option 1 avatars desktop")
+
+        set_viewport(390, 844)
+        ov_mob = assert_no_horizontal_overflow(browser, "option 1 avatars mobile 390px")
+        set_viewport(1280, 800)
+
+        browser.eval_json(
+            'document.querySelector(\'aside button[aria-label="edit profile avatar"]\').click(); return true;'
+        )
+        browser.wait_for(
+            'return !!document.querySelector("#settings-profile");',
+            label="footer avatar jumped to settings profile",
+        )
+        browser.eval_json(
+            """
+            const rm = [...document.querySelectorAll('#settings-profile button')]
+              .find(b => b.textContent?.trim().toLowerCase() === 'remove');
+            if (!rm) throw new Error('remove avatar button not found');
+            rm.click();
+            return true;
+            """
+        )
+        browser.wait_for(
+            'return !document.querySelector(\'#settings-profile img[src*="/media/av_"]\');',
+            timeout=8.0,
+            label="alice avatar removed back to monogram",
+        )
+
+        browser.eval_json(
+            """
+            const btn = [...document.querySelectorAll('button[role="switch"]')]
+              .find(b => b.closest('div,label')?.textContent?.includes('show avatars'));
+            btn.click();
+            return true;
+            """
+        )
+        switch_channel("general", world["tall_root_id"])
+        off_again = browser.eval_json("return document.querySelectorAll('[data-avatar]').length;")
+        assert off_again == 0, f"expected 0 avatars after turning off, got {off_again}"
+        world["bob"].request("DELETE", "/api/v1/me/avatar")
+        return f"defaultOff=0, opt1={opt1['msgW']}/{opt1['sbW']}/{opt1['footerW']}px, overflow={ov_desktop}/{ov_mob}, upload+delete ok"
+
+    runner.check("user avatars default-off, opt-in option 1, upload cropper, and delete", check_user_avatars)
 
     def check_smart_auto_reload():
         set_viewport(1280, 800)

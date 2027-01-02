@@ -170,6 +170,22 @@ describe("AuthBridge", () => {
       Authorization: "Bearer alpha-tok",
     });
 
+    const avatarImgRes = runHook("https://alpha.example.com/api/media/av_0123456789abcdef.png", {
+      Accept: "image/*",
+    });
+    assert.deepEqual(avatarImgRes.requestHeaders, {
+      Accept: "image/*",
+      Authorization: "Bearer alpha-tok",
+    });
+
+    const avatarUploadRes = runHook("https://alpha.example.com/api/v1/me/avatar", {
+      "Content-Type": "multipart/form-data",
+    });
+    assert.deepEqual(avatarUploadRes.requestHeaders, {
+      "Content-Type": "multipart/form-data",
+      Authorization: "Bearer alpha-tok",
+    });
+
     const wsRes = runHook("ws://localhost:8080/api/v1/ws", {
       Upgrade: "websocket",
       authorization: "Bearer stale",

@@ -41,6 +41,7 @@ import {
   TextInput,
 } from "../ui";
 import { firstChannel, isChat } from "../lib/channels";
+import { AvatarContext, UserAvatar } from "../lib/avatars";
 import { createDrafts } from "../lib/drafts";
 import { EmojiContext, EmojiText, formatEmojiPlain } from "../lib/emoji";
 import { setFaviconBadge } from "../lib/favicon";
@@ -178,6 +179,7 @@ export default function Chat({
   const [selected, setSelected] = useState<Channel | null>(null);
   const [users, setUsers] = useState<UserSummary[]>([]);
   const [selfStatus, setSelfStatus] = useState(user.status ?? "");
+  const [selfAvatar, setSelfAvatar] = useState(user.avatar ?? "");
   const [online, setOnline] = useState<Set<string>>(new Set());
   const [feed, setFeed] = useState<{
     channelId: number | null;
@@ -376,6 +378,44 @@ export default function Chat({
     ],
   );
 
+  const avatarStore = useMemo(() => {
+    const byId = new Map<number, string>();
+    const byUsername = new Map<string, string>();
+    for (const u of users) {
+      if (u.avatar) {
+        byId.set(u.id, u.avatar);
+        byUsername.set(u.username, u.avatar);
+      }
+    }
+    if (selfAvatar) {
+      byId.set(user.id, selfAvatar);
+      byUsername.set(user.username, selfAvatar);
+    }
+    return {
+      enabled: settings.showAvatars,
+      byId,
+      byUsername,
+    };
+  }, [settings.showAvatars, users, selfAvatar, user.id, user.username]);
+
+  const handleAvatarChange = useCallback(
+    (nextAvatar: string) => {
+      setSelfAvatar(nextAvatar);
+      setUsers((prev) =>
+        prev.map((u) => (u.id === user.id ? { ...u, avatar: nextAvatar || undefined } : u)),
+      );
+    },
+    [user.id],
+  );
+
+  const openProfileSettings = useCallback(() => {
+    setView("settings");
+    if (!isDesktop) setSidebarOpen(false);
+    requestAnimationFrame(() => {
+      document.getElementById("settings-profile")?.scrollIntoView({ block: "start" });
+    });
+  }, [isDesktop]);
+
   const markRead = useCallback(
     (id: number, explicitLastId?: number) => {
       const rendered =
@@ -551,7 +591,10 @@ export default function Chat({
         if (ev.roster) {
           setUsers(ev.roster);
           const me = ev.roster.find((u) => u.id === user.id);
-          if (me) setSelfStatus(me.status ?? "");
+          if (me) {
+            setSelfStatus(me.status ?? "");
+            setSelfAvatar(me.avatar ?? "");
+          }
         }
         setVoiceRooms(ev.voice ?? {});
       } else if (ev.type === "channel" && ev.channel) {
@@ -1702,504 +1745,429 @@ export default function Chat({
 
   return (
     <EmojiContext.Provider value={emojiStore}>
-      <div className="relative flex h-full overflow-hidden">
-        {!isDesktop && sidebarOpen && (
-          <div className="absolute inset-0 z-30 bg-scrim" onClick={() => setSidebarOpen(false)} />
-        )}
-        <div
-          inert={!isDesktop && !sidebarOpen}
-          className={cn(
-            "z-40 shrink-0 transition-transform duration-200 md:w-64",
-            "max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:w-[min(80%,18rem)]",
-            !sidebarOpen && "max-md:-translate-x-full",
+      <AvatarContext.Provider value={avatarStore}>
+        <div className="relative flex h-full overflow-hidden">
+          {!isDesktop && sidebarOpen && (
+            <div className="absolute inset-0 z-30 bg-scrim" onClick={() => setSidebarOpen(false)} />
           )}
-        >
-          <Sidebar
-            channels={channels.filter(
-              (c) => c.type !== "dm" || !hiddenDms.includes(c.id) || Boolean(channelBadge[c.id]),
+          <div
+            inert={!isDesktop && !sidebarOpen}
+            className={cn(
+              "z-40 shrink-0 transition-transform duration-200 md:w-64",
+              "max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:w-[min(80%,18rem)]",
+              !sidebarOpen && "max-md:-translate-x-full",
             )}
-            unread={channelBadge}
-            channelMentions={channelMentions}
-            selected={view === "channel" ? selected : null}
-            mentions={unreadMentions}
-            mentionsOpen={view === "mentions"}
-            threadsOpen={view === "threads"}
-            searchOpen={view === "search"}
-            mutedMentions={mutedMentions}
-            onOpenMentions={openMentions}
-            onOpenThreads={openThreads}
-            onOpenSearch={openSearch}
-            onToggleMute={(c, kind) => synced.toggleMute(c.id, kind)}
-            users={users}
-            online={online}
-            username={user.username}
-            status={selfStatus}
-            onSetStatus={saveStatus}
-            trusted={user.trusted}
-            voice={voice}
-            voiceRooms={voiceRooms}
-            deafened={settings.deafened}
-            onDeafen={(v) => update({ deafened: v })}
-            openShare={openShare}
-            onOpenShare={showShare}
-            onSelect={open}
-            onSelectUser={selectUser}
-            onCloseDM={(dm) => {
-              synced.setHidden(dm.id, true);
-              if (selected?.id === dm.id) setSelected(firstChannel(channels));
-            }}
-            onCreateGroup={createGroup}
-            onAddMember={addMember}
-            onLeaveGroup={leaveGroup}
-            onCreateChannel={createChannel}
-            onDeleteChannel={deleteChannel}
-            serverLabel={serverLabel}
-            settingsScope={settingsScope}
-            settingsOpen={view === "settings"}
-            showVoiceBar={isDesktop}
-            onOpenSettings={() => {
-              setView("settings");
-              if (!isDesktop) setSidebarOpen(false);
-            }}
-            onLogout={logout}
-          />
-        </div>
+          >
+            <Sidebar
+              channels={channels.filter(
+                (c) => c.type !== "dm" || !hiddenDms.includes(c.id) || Boolean(channelBadge[c.id]),
+              )}
+              unread={channelBadge}
+              channelMentions={channelMentions}
+              selected={view === "channel" ? selected : null}
+              mentions={unreadMentions}
+              mentionsOpen={view === "mentions"}
+              threadsOpen={view === "threads"}
+              searchOpen={view === "search"}
+              mutedMentions={mutedMentions}
+              onOpenMentions={openMentions}
+              onOpenThreads={openThreads}
+              onOpenSearch={openSearch}
+              onToggleMute={(c, kind) => synced.toggleMute(c.id, kind)}
+              users={users}
+              online={online}
+              username={user.username}
+              status={selfStatus}
+              onSetStatus={saveStatus}
+              trusted={user.trusted}
+              voice={voice}
+              voiceRooms={voiceRooms}
+              deafened={settings.deafened}
+              onDeafen={(v) => update({ deafened: v })}
+              openShare={openShare}
+              onOpenShare={showShare}
+              onSelect={open}
+              onSelectUser={selectUser}
+              onCloseDM={(dm) => {
+                synced.setHidden(dm.id, true);
+                if (selected?.id === dm.id) setSelected(firstChannel(channels));
+              }}
+              onCreateGroup={createGroup}
+              onAddMember={addMember}
+              onLeaveGroup={leaveGroup}
+              onCreateChannel={createChannel}
+              onDeleteChannel={deleteChannel}
+              serverLabel={serverLabel}
+              settingsScope={settingsScope}
+              settingsOpen={view === "settings"}
+              showVoiceBar={isDesktop}
+              onOpenSettings={() => {
+                setView("settings");
+                if (!isDesktop) setSidebarOpen(false);
+              }}
+              onOpenProfile={openProfileSettings}
+              onLogout={logout}
+            />
+          </div>
 
-        <main className="flex min-w-0 flex-1 flex-col">
-          <header className="flex h-12 min-w-0 shrink-0 items-center gap-1.5 overflow-hidden border-b border-line px-2 md:px-3">
-            <IconButton
-              label={sidebarOpen ? "close navigation" : "open navigation"}
-              className="shrink-0 md:hidden"
-              onClick={() => setSidebarOpen((v) => !v)}
-            >
-              <Menu />
-            </IconButton>
-            {view === "settings" ? (
-              <>
-                {settingsScope === "server" ? (
-                  <SlidersHorizontal size={16} className="shrink-0 text-faint" />
-                ) : (
-                  <SettingsIcon size={16} className="shrink-0 text-faint" />
-                )}
-                <span className="min-w-0 truncate text-sm font-medium">
-                  {settingsScope === "server" ? "server settings" : "settings"}
-                </span>
-              </>
-            ) : view === "mentions" ? (
-              <>
-                <Bell size={16} className="shrink-0 text-faint" />
-                <span className="min-w-0 truncate text-sm font-medium">mentions</span>
-              </>
-            ) : view === "threads" ? (
-              <>
-                <MessageSquare size={16} className="shrink-0 text-faint" />
-                <span className="min-w-0 truncate text-sm font-medium">threads</span>
-              </>
-            ) : view === "search" ? (
-              <>
-                <SearchIcon size={16} className="shrink-0 text-faint" />
-                <span className="min-w-0 truncate text-sm font-medium">search</span>
-              </>
-            ) : showingShare && share ? (
-              <>
-                <ScreenShare size={16} className="shrink-0 text-faint" />
-                <span className="min-w-0 truncate text-sm font-medium">
-                  {share.self ? "your screen" : `${share.name}'s screen`}
-                </span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="ml-auto shrink-0"
-                  onClick={() => setOpenShare(null)}
-                >
-                  close
-                </Button>
-              </>
-            ) : (
-              <>
-                {shown &&
-                  (shown.type === "dm" ? (
-                    <AtSign size={16} className="shrink-0 text-faint" />
-                  ) : shown.type === "group" ? (
-                    <Users size={16} className="shrink-0 text-faint" />
+          <main className="flex min-w-0 flex-1 flex-col">
+            <header className="flex h-12 min-w-0 shrink-0 items-center gap-1.5 overflow-hidden border-b border-line px-2 md:px-3">
+              <IconButton
+                label={sidebarOpen ? "close navigation" : "open navigation"}
+                className="shrink-0 md:hidden"
+                onClick={() => setSidebarOpen((v) => !v)}
+              >
+                <Menu />
+              </IconButton>
+              {view === "settings" ? (
+                <>
+                  {settingsScope === "server" ? (
+                    <SlidersHorizontal size={16} className="shrink-0 text-faint" />
                   ) : (
-                    <Hash size={16} className="shrink-0 text-faint" />
-                  ))}
-                <span className="min-w-0 truncate text-sm font-medium">{shown?.name}</span>
-                {shown && (shown.type === "text" || shown.type === "group") && shown.topic && (
-                  <>
-                    <span className="h-3.5 w-px shrink-0 bg-line" aria-hidden="true" />
-                    <TopicEditor channel={shown} onSave={(t) => saveTopic(shown.id, t)} inline />
-                  </>
-                )}
-                {dmPeer?.status && (
-                  <>
-                    <span className="h-3.5 w-px shrink-0 bg-line" aria-hidden="true" />
-                    <span
-                      className="min-w-0 truncate text-xs text-muted"
-                      title={formatEmojiPlain(dmPeer.status)}
-                    >
-                      <EmojiText text={dmPeer.status} />
-                    </span>
-                  </>
-                )}
-                <div className="ml-auto flex shrink-0 items-center gap-1">
-                  {shown && (shown.type === "text" || shown.type === "group") && !shown.topic && (
-                    <TopicEditor channel={shown} onSave={(t) => saveTopic(shown.id, t)} />
+                    <SettingsIcon size={16} className="shrink-0 text-faint" />
                   )}
-                  {isChat(selected) && shown && (
-                    <IconButton
-                      label={showChannelThreads ? "hide channel threads" : "show channel threads"}
-                      variant={showChannelThreads ? "secondary" : "ghost"}
-                      size="sm"
-                      onClick={() => {
-                        const next = !showChannelThreads;
-                        setShowChannelThreads(next);
-                        if (next) {
-                          setShowPins(false);
-                          closeThread();
-                        }
-                      }}
-                    >
-                      <MessageSquare />
-                    </IconButton>
+                  <span className="min-w-0 truncate text-sm font-medium">
+                    {settingsScope === "server" ? "server settings" : "settings"}
+                  </span>
+                </>
+              ) : view === "mentions" ? (
+                <>
+                  <Bell size={16} className="shrink-0 text-faint" />
+                  <span className="min-w-0 truncate text-sm font-medium">mentions</span>
+                </>
+              ) : view === "threads" ? (
+                <>
+                  <MessageSquare size={16} className="shrink-0 text-faint" />
+                  <span className="min-w-0 truncate text-sm font-medium">threads</span>
+                </>
+              ) : view === "search" ? (
+                <>
+                  <SearchIcon size={16} className="shrink-0 text-faint" />
+                  <span className="min-w-0 truncate text-sm font-medium">search</span>
+                </>
+              ) : showingShare && share ? (
+                <>
+                  <ScreenShare size={16} className="shrink-0 text-faint" />
+                  <span className="min-w-0 truncate text-sm font-medium">
+                    {share.self ? "your screen" : `${share.name}'s screen`}
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="ml-auto shrink-0"
+                    onClick={() => setOpenShare(null)}
+                  >
+                    close
+                  </Button>
+                </>
+              ) : (
+                <>
+                  {shown &&
+                    (shown.type === "dm" ? (
+                      settings.showAvatars ? (
+                        <UserAvatar username={shown.name} userId={dmPeer?.id} size={20} />
+                      ) : (
+                        <AtSign size={16} className="shrink-0 text-faint" />
+                      )
+                    ) : shown.type === "group" ? (
+                      <Users size={16} className="shrink-0 text-faint" />
+                    ) : (
+                      <Hash size={16} className="shrink-0 text-faint" />
+                    ))}
+                  <span className="min-w-0 truncate text-sm font-medium">{shown?.name}</span>
+                  {shown && (shown.type === "text" || shown.type === "group") && shown.topic && (
+                    <>
+                      <span className="h-3.5 w-px shrink-0 bg-line" aria-hidden="true" />
+                      <TopicEditor channel={shown} onSave={(t) => saveTopic(shown.id, t)} inline />
+                    </>
                   )}
-                  {pins.length > 0 && (
-                    <IconButton
-                      label={showPins ? "hide pinned messages" : "show pinned messages"}
-                      variant={showPins ? "secondary" : "ghost"}
-                      size="sm"
-                      onClick={() => {
-                        setShowPins((v) => !v);
-                        setShowChannelThreads(false);
-                        closeThread();
-                      }}
-                    >
-                      <Pin />
-                    </IconButton>
+                  {dmPeer?.status && (
+                    <>
+                      <span className="h-3.5 w-px shrink-0 bg-line" aria-hidden="true" />
+                      <span
+                        className="min-w-0 truncate text-xs text-muted"
+                        title={formatEmojiPlain(dmPeer.status)}
+                      >
+                        <EmojiText text={dmPeer.status} />
+                      </span>
+                    </>
                   )}
-                  {selected?.type === "dm" && (
-                    <IconButton
-                      label={
-                        inCall
-                          ? "leave call"
-                          : ringing === selected.id
-                            ? "answer call"
-                            : "start video call"
-                      }
-                      variant={inCall ? "danger" : ringing === selected.id ? "primary" : "ghost"}
-                      size="sm"
-                      onClick={() => (inCall ? voice.leave() : startCall(selected))}
-                    >
-                      {inCall ? <PhoneOff /> : <Video />}
-                    </IconButton>
-                  )}
-                  {user.trusted && selected?.type === "text" && !selected.permanent && (
-                    <MenuPrimitive
-                      trigger={
-                        <IconButton label="channel actions" size="sm">
-                          <MoreHorizontal />
-                        </IconButton>
-                      }
-                    >
-                      <MenuItem
-                        danger
-                        onSelect={() => {
-                          void deleteChannel(selected);
+                  <div className="ml-auto flex shrink-0 items-center gap-1">
+                    {shown && (shown.type === "text" || shown.type === "group") && !shown.topic && (
+                      <TopicEditor channel={shown} onSave={(t) => saveTopic(shown.id, t)} />
+                    )}
+                    {isChat(selected) && shown && (
+                      <IconButton
+                        label={showChannelThreads ? "hide channel threads" : "show channel threads"}
+                        variant={showChannelThreads ? "secondary" : "ghost"}
+                        size="sm"
+                        onClick={() => {
+                          const next = !showChannelThreads;
+                          setShowChannelThreads(next);
+                          if (next) {
+                            setShowPins(false);
+                            closeThread();
+                          }
                         }}
                       >
-                        <Trash2 size={14} /> delete channel
-                      </MenuItem>
-                    </MenuPrimitive>
-                  )}
-                </div>
-              </>
-            )}
-            {server.enableBuildReload && pendingBuild && (
-              <Button
-                variant="secondary"
-                size="sm"
-                className={cn(
-                  "shrink-0 border-accent text-accent",
-                  (view === "settings" ||
-                    view === "mentions" ||
-                    view === "threads" ||
-                    view === "search") &&
-                    "ml-auto",
-                )}
-                onClick={() => triggerReload(pendingBuild)}
-              >
-                <RotateCw size={13} aria-hidden="true" /> update ready
-              </Button>
-            )}
-            {!connected && (
-              <span
-                className={cn(
-                  "shrink-0 pr-1 text-xs text-faint",
-                  (view === "settings" ||
-                    view === "mentions" ||
-                    view === "threads" ||
-                    view === "search") &&
-                    !(server.enableBuildReload && pendingBuild) &&
-                    "ml-auto",
-                )}
-              >
-                reconnecting…
-              </span>
-            )}
-          </header>
-
-          {view === "settings" ? (
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              <SettingsView
-                settings={settings}
-                update={update}
-                voice={voice}
-                theme={theme}
-                trusted={user.trusted}
-                scope={settingsScope}
-                active={active}
-              />
-            </div>
-          ) : view === "mentions" ? (
-            <MentionsView
-              mentions={mentions.mentions.map((n) => ({
-                ...n,
-                unread: n.unread && !mentionMuted(mutedMentions, n.channel.id, n.kind),
-              }))}
-              hasMore={mentions.hasMore}
-              collapsed={collapsed}
-              onToggleImages={toggleImages}
-              onLoadOlder={mentions.loadOlder}
-              onOpen={openMention}
-            />
-          ) : view === "threads" ? (
-            <ThreadsView
-              channelId={threads.channelId}
-              onChannelChange={threads.setChannelId}
-              threads={threads.threads}
-              hasMore={threads.hasMore}
-              loading={threads.loading}
-              loadingMore={threads.loadingMore}
-              channels={channels}
-              collapsed={collapsed}
-              onToggleImages={toggleImages}
-              onLoadOlder={threads.loadOlder}
-              onOpen={openThreadItem}
-            />
-          ) : view === "search" ? (
-            <SearchView
-              query={search.query}
-              onQueryChange={search.setQuery}
-              channelId={search.channelId}
-              onChannelChange={search.setChannelId}
-              author={search.author}
-              onAuthorChange={search.setAuthor}
-              results={search.results}
-              hasMore={search.hasMore}
-              loading={search.loading}
-              loadingMore={search.loadingMore}
-              searched={search.searched}
-              hasFilter={search.hasFilter}
-              channels={channels}
-              users={users}
-              collapsed={collapsed}
-              onToggleImages={toggleImages}
-              onSubmit={search.submit}
-              onClear={search.clear}
-              onLoadOlder={search.loadOlder}
-              onOpen={openSearchResult}
-              active={active}
-            />
-          ) : showingShare && share ? (
-            <ScreenShareView track={share.track} />
-          ) : isChat(selected) && shown ? (
-            <div className="relative flex min-h-0 flex-1">
-              <div
-                className={cn("flex min-w-0 flex-1 flex-col", thread && threadFullView && "hidden")}
-              >
-                {inCall && <CallView voice={voice} className="flex-[3]" />}
-                <div
+                        <MessageSquare />
+                      </IconButton>
+                    )}
+                    {pins.length > 0 && (
+                      <IconButton
+                        label={showPins ? "hide pinned messages" : "show pinned messages"}
+                        variant={showPins ? "secondary" : "ghost"}
+                        size="sm"
+                        onClick={() => {
+                          setShowPins((v) => !v);
+                          setShowChannelThreads(false);
+                          closeThread();
+                        }}
+                      >
+                        <Pin />
+                      </IconButton>
+                    )}
+                    {selected?.type === "dm" && (
+                      <IconButton
+                        label={
+                          inCall
+                            ? "leave call"
+                            : ringing === selected.id
+                              ? "answer call"
+                              : "start video call"
+                        }
+                        variant={inCall ? "danger" : ringing === selected.id ? "primary" : "ghost"}
+                        size="sm"
+                        onClick={() => (inCall ? voice.leave() : startCall(selected))}
+                      >
+                        {inCall ? <PhoneOff /> : <Video />}
+                      </IconButton>
+                    )}
+                    {user.trusted && selected?.type === "text" && !selected.permanent && (
+                      <MenuPrimitive
+                        trigger={
+                          <IconButton label="channel actions" size="sm">
+                            <MoreHorizontal />
+                          </IconButton>
+                        }
+                      >
+                        <MenuItem
+                          danger
+                          onSelect={() => {
+                            void deleteChannel(selected);
+                          }}
+                        >
+                          <Trash2 size={14} /> delete channel
+                        </MenuItem>
+                      </MenuPrimitive>
+                    )}
+                  </div>
+                </>
+              )}
+              {server.enableBuildReload && pendingBuild && (
+                <Button
+                  variant="secondary"
+                  size="sm"
                   className={cn(
-                    "flex min-h-0 flex-1 flex-col",
-                    inCall && "flex-[1] border-t border-line",
+                    "shrink-0 border-accent text-accent",
+                    (view === "settings" ||
+                      view === "mentions" ||
+                      view === "threads" ||
+                      view === "search") &&
+                      "ml-auto",
+                  )}
+                  onClick={() => triggerReload(pendingBuild)}
+                >
+                  <RotateCw size={13} aria-hidden="true" /> update ready
+                </Button>
+              )}
+              {!connected && (
+                <span
+                  className={cn(
+                    "shrink-0 pr-1 text-xs text-faint",
+                    (view === "settings" ||
+                      view === "mentions" ||
+                      view === "threads" ||
+                      view === "search") &&
+                      !(server.enableBuildReload && pendingBuild) &&
+                      "ml-auto",
                   )}
                 >
-                  <MessageList
-                    key={listKey}
-                    onStickChange={(atBottom) => setScrolledUp(atBottom ? null : listKey)}
-                    messages={messages}
-                    hasMore={hasMore}
-                    loadingOlder={loadingOlder}
-                    hasNewer={hasNewer}
-                    loadingNewer={loadingNewer}
-                    username={user.username}
-                    mutedMentions={groupMentions.filter((kind) =>
-                      mentionMuted(mutedMentions, selected.id, kind),
-                    )}
-                    collapsed={collapsed}
-                    previewCollapsed={previewCollapsed}
-                    hidePreviews={settings.hidePreviews}
-                    onTogglePreview={togglePreview}
-                    editing={editing?.pane ? null : editing}
-                    activeId={activeAction?.message.id ?? null}
-                    highlightedId={highlightedId}
-                    jumpTarget={jumpTarget}
-                    onSelect={(m, anchor) => openActions(m, anchor, false)}
-                    onReact={react}
-                    onJumpTo={(id) => jumpToMessage(id, false)}
-                    onOpenThread={openThread}
-                    onLoadOlder={loadOlder}
-                    onLoadNewer={loadNewer}
-                    onToggleImages={toggleImages}
-                    onEditBody={(body) => setEditing((e) => (e ? { ...e, body } : e))}
-                    onCancelEdit={() => setEditing(null)}
-                    onSaveEdit={saveEdit}
-                  />
-                  {hasNewer && (
-                    <div className="flex justify-center border-t border-line bg-surface/80 px-3 py-1">
-                      <Button variant="ghost" size="sm" onClick={jumpToLatest}>
-                        jump to latest
-                      </Button>
-                    </div>
-                  )}
-                  <div
-                    className="h-5 shrink-0 truncate px-3 text-xs text-faint md:px-4"
-                    aria-live="polite"
-                  >
-                    {settings.typingIndicator &&
-                      typingLabel(Object.keys(typing[selected.id] ?? {}).sort())}
-                  </div>
-                  <Composer
-                    key={shown.id}
-                    drafts={drafts}
-                    channel={shown}
-                    users={users}
-                    replyTo={replyTo}
-                    onCancelReply={() => setReplyTo(null)}
-                    onEditLast={startEditLast}
-                    onTyping={sendTyping}
-                    onCollapse={collapseAll}
-                    onBusyChange={setMainBusy}
-                    onSent={hasNewer || scrolledUp === listKey ? jumpToLatest : undefined}
-                    active={active}
-                  />
-                </div>
-              </div>
-              {activeAction && !editing && (
-                <MessageActions
-                  message={activeAction.message}
-                  anchor={activeAction.anchor}
-                  own={activeAction.message.username === user.username}
-                  pinned={pins.some((p) => p.id === activeAction.message.id)}
-                  onReact={(r) => react(activeAction.message, r)}
-                  onReply={() => startReply(activeAction.message, activeAction.pane)}
-                  onThread={
-                    !activeAction.message.threadRootId
-                      ? () => openThread(activeAction.message)
-                      : undefined
-                  }
-                  onPin={() => togglePin(activeAction.message)}
-                  onEdit={() => startEdit(activeAction.message, activeAction.pane)}
-                  onDelete={() => deleteMessage(activeAction.message)}
-                  onRemovePreview={() => removePreview(activeAction.message)}
-                  onClose={() => setActiveAction(null)}
-                />
+                  reconnecting…
+                </span>
               )}
-              {thread && (
-                <ThreadPane
-                  drafts={drafts}
-                  channel={shown}
-                  root={thread.root}
-                  replies={thread.replies}
-                  users={users}
+            </header>
+
+            {view === "settings" ? (
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                <SettingsView
+                  settings={settings}
+                  update={update}
+                  voice={voice}
+                  theme={theme}
+                  trusted={user.trusted}
                   username={user.username}
-                  mutedMentions={groupMentions.filter((kind) =>
-                    mentionMuted(mutedMentions, selected.id, kind),
-                  )}
-                  collapsed={collapsed}
-                  previewCollapsed={previewCollapsed}
-                  hidePreviews={settings.hidePreviews}
-                  editing={editing?.pane ? editing : null}
-                  replyTo={threadReplyTo}
-                  activeId={activeAction?.message.id ?? null}
-                  highlightedId={highlightedId}
-                  jumpTarget={threadJumpTarget}
-                  fullView={threadFullView}
-                  width={threadWidth}
-                  onWidthChange={setThreadWidth}
-                  onWidthCommit={(w) => {
-                    setThreadWidth(w);
-                    saveThreadWidth(w, threadWidthKey);
-                  }}
-                  onToggleFullView={() => {
-                    setActiveAction(null);
-                    setThreadFullView((v) => !v);
-                  }}
-                  onBack={threadReturn ? returnFromThread : undefined}
-                  backLabel={
-                    threadReturn === "threads" ? "back to all threads" : "back to channel threads"
-                  }
-                  onSelect={(m, anchor) => openActions(m, anchor, true)}
-                  onReact={react}
-                  onJumpTo={(id) => jumpToMessage(id, true)}
-                  onCancelReply={() => setThreadReplyTo(null)}
-                  onToggleImages={toggleImages}
-                  onTogglePreview={togglePreview}
-                  onEditBody={(body) => setEditing((e) => (e ? { ...e, body } : e))}
-                  onCancelEdit={() => setEditing(null)}
-                  onSaveEdit={saveEdit}
-                  onEditLast={startEditLastInThread}
-                  onCollapse={collapseAll}
-                  onTyping={sendTyping}
-                  onBusyChange={setThreadBusy}
-                  onStickChange={(atBottom) =>
-                    setThreadScrolledUp(atBottom ? null : thread.root.id)
-                  }
-                  onClose={closeThread}
+                  avatar={selfAvatar}
+                  onAvatarChange={handleAvatarChange}
+                  scope={settingsScope}
                   active={active}
                 />
-              )}
-              {!thread && showChannelThreads && (
-                <ChannelThreadsPane
-                  threads={channelThreads.threads}
-                  hasMore={channelThreads.hasMore}
-                  loading={channelThreads.loading}
-                  loadingMore={channelThreads.loadingMore}
-                  collapsed={collapsed}
-                  width={threadWidth}
-                  onWidthChange={setThreadWidth}
-                  onWidthCommit={(w) => {
-                    setThreadWidth(w);
-                    saveThreadWidth(w, threadWidthKey);
-                  }}
-                  onToggleImages={toggleImages}
-                  onLoadOlder={channelThreads.loadOlder}
-                  onOpen={openChannelThread}
-                  onClose={() => setShowChannelThreads(false)}
-                />
-              )}
-              {showPins && pins.length > 0 && (
-                <aside
-                  aria-label="Pinned messages"
-                  className="flex w-full shrink-0 flex-col border-l border-line bg-surface max-lg:absolute max-lg:inset-0 max-lg:z-20 max-lg:shadow-xl lg:static lg:w-72"
+              </div>
+            ) : view === "mentions" ? (
+              <MentionsView
+                mentions={mentions.mentions.map((n) => ({
+                  ...n,
+                  unread: n.unread && !mentionMuted(mutedMentions, n.channel.id, n.kind),
+                }))}
+                hasMore={mentions.hasMore}
+                collapsed={collapsed}
+                onToggleImages={toggleImages}
+                onLoadOlder={mentions.loadOlder}
+                onOpen={openMention}
+              />
+            ) : view === "threads" ? (
+              <ThreadsView
+                channelId={threads.channelId}
+                onChannelChange={threads.setChannelId}
+                threads={threads.threads}
+                hasMore={threads.hasMore}
+                loading={threads.loading}
+                loadingMore={threads.loadingMore}
+                channels={channels}
+                collapsed={collapsed}
+                onToggleImages={toggleImages}
+                onLoadOlder={threads.loadOlder}
+                onOpen={openThreadItem}
+              />
+            ) : view === "search" ? (
+              <SearchView
+                query={search.query}
+                onQueryChange={search.setQuery}
+                channelId={search.channelId}
+                onChannelChange={search.setChannelId}
+                author={search.author}
+                onAuthorChange={search.setAuthor}
+                results={search.results}
+                hasMore={search.hasMore}
+                loading={search.loading}
+                loadingMore={search.loadingMore}
+                searched={search.searched}
+                hasFilter={search.hasFilter}
+                channels={channels}
+                users={users}
+                collapsed={collapsed}
+                onToggleImages={toggleImages}
+                onSubmit={search.submit}
+                onClear={search.clear}
+                onLoadOlder={search.loadOlder}
+                onOpen={openSearchResult}
+                active={active}
+              />
+            ) : showingShare && share ? (
+              <ScreenShareView track={share.track} />
+            ) : isChat(selected) && shown ? (
+              <div className="relative flex min-h-0 flex-1">
+                <div
+                  className={cn(
+                    "flex min-w-0 flex-1 flex-col",
+                    thread && threadFullView && "hidden",
+                  )}
                 >
-                  <div className="flex h-12 shrink-0 items-center gap-1.5 border-b border-line px-2 md:px-3">
-                    <Pin size={16} className="text-faint" />
-                    <span className="truncate text-sm font-medium">pinned</span>
-                    <IconButton
-                      label="close pinned messages"
-                      size="sm"
-                      className="ml-auto"
-                      onClick={() => setShowPins(false)}
+                  {inCall && <CallView voice={voice} className="flex-[3]" />}
+                  <div
+                    className={cn(
+                      "flex min-h-0 flex-1 flex-col",
+                      inCall && "flex-[1] border-t border-line",
+                    )}
+                  >
+                    <MessageList
+                      key={listKey}
+                      onStickChange={(atBottom) => setScrolledUp(atBottom ? null : listKey)}
+                      messages={messages}
+                      hasMore={hasMore}
+                      loadingOlder={loadingOlder}
+                      hasNewer={hasNewer}
+                      loadingNewer={loadingNewer}
+                      username={user.username}
+                      mutedMentions={groupMentions.filter((kind) =>
+                        mentionMuted(mutedMentions, selected.id, kind),
+                      )}
+                      collapsed={collapsed}
+                      previewCollapsed={previewCollapsed}
+                      hidePreviews={settings.hidePreviews}
+                      onTogglePreview={togglePreview}
+                      editing={editing?.pane ? null : editing}
+                      activeId={activeAction?.message.id ?? null}
+                      highlightedId={highlightedId}
+                      jumpTarget={jumpTarget}
+                      onSelect={(m, anchor) => openActions(m, anchor, false)}
+                      onReact={react}
+                      onJumpTo={(id) => jumpToMessage(id, false)}
+                      onOpenThread={openThread}
+                      onLoadOlder={loadOlder}
+                      onLoadNewer={loadNewer}
+                      onToggleImages={toggleImages}
+                      onEditBody={(body) => setEditing((e) => (e ? { ...e, body } : e))}
+                      onCancelEdit={() => setEditing(null)}
+                      onSaveEdit={saveEdit}
+                    />
+                    {hasNewer && (
+                      <div className="flex justify-center border-t border-line bg-surface/80 px-3 py-1">
+                        <Button variant="ghost" size="sm" onClick={jumpToLatest}>
+                          jump to latest
+                        </Button>
+                      </div>
+                    )}
+                    <div
+                      className="h-5 shrink-0 truncate px-3 text-xs text-faint md:px-4"
+                      aria-live="polite"
                     >
-                      <X />
-                    </IconButton>
+                      {settings.typingIndicator &&
+                        typingLabel(Object.keys(typing[selected.id] ?? {}).sort())}
+                    </div>
+                    <Composer
+                      key={shown.id}
+                      drafts={drafts}
+                      channel={shown}
+                      users={users}
+                      replyTo={replyTo}
+                      onCancelReply={() => setReplyTo(null)}
+                      onEditLast={startEditLast}
+                      onTyping={sendTyping}
+                      onCollapse={collapseAll}
+                      onBusyChange={setMainBusy}
+                      onSent={hasNewer || scrolledUp === listKey ? jumpToLatest : undefined}
+                      active={active}
+                    />
                   </div>
-                  <MessageList
-                    messages={pins}
-                    hasMore={false}
-                    loadingOlder={false}
+                </div>
+                {activeAction && !editing && (
+                  <MessageActions
+                    message={activeAction.message}
+                    anchor={activeAction.anchor}
+                    own={activeAction.message.username === user.username}
+                    pinned={pins.some((p) => p.id === activeAction.message.id)}
+                    onReact={(r) => react(activeAction.message, r)}
+                    onReply={() => startReply(activeAction.message, activeAction.pane)}
+                    onThread={
+                      !activeAction.message.threadRootId
+                        ? () => openThread(activeAction.message)
+                        : undefined
+                    }
+                    onPin={() => togglePin(activeAction.message)}
+                    onEdit={() => startEdit(activeAction.message, activeAction.pane)}
+                    onDelete={() => deleteMessage(activeAction.message)}
+                    onRemovePreview={() => removePreview(activeAction.message)}
+                    onClose={() => setActiveAction(null)}
+                  />
+                )}
+                {thread && (
+                  <ThreadPane
+                    drafts={drafts}
+                    channel={shown}
+                    root={thread.root}
+                    replies={thread.replies}
+                    users={users}
                     username={user.username}
                     mutedMentions={groupMentions.filter((kind) =>
                       mentionMuted(mutedMentions, selected.id, kind),
@@ -2208,63 +2176,152 @@ export default function Chat({
                     previewCollapsed={previewCollapsed}
                     hidePreviews={settings.hidePreviews}
                     editing={editing?.pane ? editing : null}
+                    replyTo={threadReplyTo}
                     activeId={activeAction?.message.id ?? null}
+                    highlightedId={highlightedId}
+                    jumpTarget={threadJumpTarget}
+                    fullView={threadFullView}
+                    width={threadWidth}
+                    onWidthChange={setThreadWidth}
+                    onWidthCommit={(w) => {
+                      setThreadWidth(w);
+                      saveThreadWidth(w, threadWidthKey);
+                    }}
+                    onToggleFullView={() => {
+                      setActiveAction(null);
+                      setThreadFullView((v) => !v);
+                    }}
+                    onBack={threadReturn ? returnFromThread : undefined}
+                    backLabel={
+                      threadReturn === "threads" ? "back to all threads" : "back to channel threads"
+                    }
                     onSelect={(m, anchor) => openActions(m, anchor, true)}
                     onReact={react}
-                    onLoadOlder={() => {}}
+                    onJumpTo={(id) => jumpToMessage(id, true)}
+                    onCancelReply={() => setThreadReplyTo(null)}
                     onToggleImages={toggleImages}
                     onTogglePreview={togglePreview}
                     onEditBody={(body) => setEditing((e) => (e ? { ...e, body } : e))}
                     onCancelEdit={() => setEditing(null)}
                     onSaveEdit={saveEdit}
+                    onEditLast={startEditLastInThread}
+                    onCollapse={collapseAll}
+                    onTyping={sendTyping}
+                    onBusyChange={setThreadBusy}
+                    onStickChange={(atBottom) =>
+                      setThreadScrolledUp(atBottom ? null : thread.root.id)
+                    }
+                    onClose={closeThread}
+                    active={active}
                   />
-                </aside>
-              )}
-            </div>
-          ) : (
-            <Centered>select a channel</Centered>
-          )}
+                )}
+                {!thread && showChannelThreads && (
+                  <ChannelThreadsPane
+                    threads={channelThreads.threads}
+                    hasMore={channelThreads.hasMore}
+                    loading={channelThreads.loading}
+                    loadingMore={channelThreads.loadingMore}
+                    collapsed={collapsed}
+                    width={threadWidth}
+                    onWidthChange={setThreadWidth}
+                    onWidthCommit={(w) => {
+                      setThreadWidth(w);
+                      saveThreadWidth(w, threadWidthKey);
+                    }}
+                    onToggleImages={toggleImages}
+                    onLoadOlder={channelThreads.loadOlder}
+                    onOpen={openChannelThread}
+                    onClose={() => setShowChannelThreads(false)}
+                  />
+                )}
+                {showPins && pins.length > 0 && (
+                  <aside
+                    aria-label="Pinned messages"
+                    className="flex w-full shrink-0 flex-col border-l border-line bg-surface max-lg:absolute max-lg:inset-0 max-lg:z-20 max-lg:shadow-xl lg:static lg:w-72"
+                  >
+                    <div className="flex h-12 shrink-0 items-center gap-1.5 border-b border-line px-2 md:px-3">
+                      <Pin size={16} className="text-faint" />
+                      <span className="truncate text-sm font-medium">pinned</span>
+                      <IconButton
+                        label="close pinned messages"
+                        size="sm"
+                        className="ml-auto"
+                        onClick={() => setShowPins(false)}
+                      >
+                        <X />
+                      </IconButton>
+                    </div>
+                    <MessageList
+                      messages={pins}
+                      avatarStyle="inline"
+                      hasMore={false}
+                      loadingOlder={false}
+                      username={user.username}
+                      mutedMentions={groupMentions.filter((kind) =>
+                        mentionMuted(mutedMentions, selected.id, kind),
+                      )}
+                      collapsed={collapsed}
+                      previewCollapsed={previewCollapsed}
+                      hidePreviews={settings.hidePreviews}
+                      editing={editing?.pane ? editing : null}
+                      activeId={activeAction?.message.id ?? null}
+                      onSelect={(m, anchor) => openActions(m, anchor, true)}
+                      onReact={react}
+                      onLoadOlder={() => {}}
+                      onToggleImages={toggleImages}
+                      onTogglePreview={togglePreview}
+                      onEditBody={(body) => setEditing((e) => (e ? { ...e, body } : e))}
+                      onCancelEdit={() => setEditing(null)}
+                      onSaveEdit={saveEdit}
+                    />
+                  </aside>
+                )}
+              </div>
+            ) : (
+              <Centered>select a channel</Centered>
+            )}
 
-          {!isDesktop && voice.channel && (
-            <div className="shrink-0 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
-              <VoiceBar
-                voice={voice}
-                self={user.username}
-                deafened={settings.deafened}
-                onDeafen={(v) => update({ deafened: v })}
-                openShare={openShare}
-                onOpenShare={showShare}
-                occupants={voiceRooms[String(voice.channel.id)] ?? []}
-              />
-            </div>
-          )}
-        </main>
-      </div>
-      <AlertDialog controller={confirmDelete.controller}>
-        <AlertDialogBackdrop className="dialog-backdrop" />
-        <AlertDialogContent<Channel> className="dialog-panel space-y-4">
-          {(state) => (
-            <>
-              <div className="space-y-1.5">
-                <AlertDialogTitle className="text-sm font-semibold">
-                  delete #{state.payload?.name}?
-                </AlertDialogTitle>
-                <AlertDialogDescription className="text-xs text-muted">
-                  this deletes the channel and all its messages.
-                </AlertDialogDescription>
+            {!isDesktop && voice.channel && (
+              <div className="shrink-0 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+                <VoiceBar
+                  voice={voice}
+                  self={user.username}
+                  deafened={settings.deafened}
+                  onDeafen={(v) => update({ deafened: v })}
+                  openShare={openShare}
+                  onOpenShare={showShare}
+                  occupants={voiceRooms[String(voice.channel.id)] ?? []}
+                />
               </div>
-              <div className="flex justify-end gap-2">
-                <AlertDialogClose render={<Button variant="secondary" size="sm" />}>
-                  cancel
-                </AlertDialogClose>
-                <AlertDialogClose value="confirm" render={<Button variant="danger" size="sm" />}>
-                  delete
-                </AlertDialogClose>
-              </div>
-            </>
-          )}
-        </AlertDialogContent>
-      </AlertDialog>
+            )}
+          </main>
+        </div>
+        <AlertDialog controller={confirmDelete.controller}>
+          <AlertDialogBackdrop className="dialog-backdrop" />
+          <AlertDialogContent<Channel> className="dialog-panel space-y-4">
+            {(state) => (
+              <>
+                <div className="space-y-1.5">
+                  <AlertDialogTitle className="text-sm font-semibold">
+                    delete #{state.payload?.name}?
+                  </AlertDialogTitle>
+                  <AlertDialogDescription className="text-xs text-muted">
+                    this deletes the channel and all its messages.
+                  </AlertDialogDescription>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <AlertDialogClose render={<Button variant="secondary" size="sm" />}>
+                    cancel
+                  </AlertDialogClose>
+                  <AlertDialogClose value="confirm" render={<Button variant="danger" size="sm" />}>
+                    delete
+                  </AlertDialogClose>
+                </div>
+              </>
+            )}
+          </AlertDialogContent>
+        </AlertDialog>
+      </AvatarContext.Provider>
     </EmojiContext.Provider>
   );
 }

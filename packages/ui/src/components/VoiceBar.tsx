@@ -24,6 +24,7 @@ import {
   VoiceMarks,
 } from "../ui";
 import { userColor } from "../lib/scheme";
+import { UserAvatar, useAvatars } from "../lib/avatars";
 import { useServer, useServerActive } from "../lib/server";
 import type { VoiceOccupant } from "../lib/types";
 import type { Voice } from "../lib/voice";
@@ -58,6 +59,7 @@ export default function VoiceBar({
   className?: string;
 }) {
   const server = useServer();
+  const { enabled: showAvatars } = useAvatars();
   const volumesKey = server.storageKey("peerVolumes");
   const [volumes, setVolumes] = useState<Record<string, number>>(() => loadVolumes(volumesKey));
   const [muted, setMuted] = useState<Set<string>>(new Set());
@@ -108,7 +110,11 @@ export default function VoiceBar({
       {voice.status === "live" && (
         <ul className="mt-1 space-y-0.5">
           <li className="row py-1 text-sm">
-            <Dot on={speaking.includes(self)} />
+            {showAvatars ? (
+              <UserAvatar username={self} size={20} speaking={speaking.includes(self)} />
+            ) : (
+              <Dot on={speaking.includes(self)} />
+            )}
             <span className="flex-1 truncate" style={{ color: userColor(self) }}>
               {self}
             </span>
@@ -206,6 +212,7 @@ function PeerMenu({
   onToggleMute: (name: string) => void;
 }) {
   const active = useServerActive();
+  const { enabled: showAvatars } = useAvatars();
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
@@ -221,7 +228,11 @@ function PeerMenu({
             aria-label={`${name} volume`}
             className="row min-w-0 flex-1 py-1 text-sm"
           >
-            <Dot on={speaking} />
+            {showAvatars ? (
+              <UserAvatar username={name} size={20} speaking={speaking} />
+            ) : (
+              <Dot on={speaking} />
+            )}
             <span className="flex-1 truncate" style={{ color: userColor(name) }}>
               {name}
             </span>

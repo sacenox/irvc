@@ -363,7 +363,7 @@ func (h *hub) syncInactive(now time.Time) (int64, error) {
 }
 
 func (h *hub) roster() []userSummary {
-	rows, err := h.db.Query(`SELECT id, username, status, inactive FROM users ORDER BY username`)
+	rows, err := h.db.Query(`SELECT id, username, status, avatar, inactive FROM users ORDER BY username`)
 	if err != nil {
 		return nil
 	}
@@ -371,10 +371,12 @@ func (h *hub) roster() []userSummary {
 	users := []userSummary{}
 	for rows.Next() {
 		var u userSummary
+		var avatar string
 		var inactive int
-		if err := rows.Scan(&u.ID, &u.Username, &u.Status, &inactive); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.Status, &avatar, &inactive); err != nil {
 			return users
 		}
+		u.Avatar = avatarURL(avatar)
 		u.Inactive = inactive != 0
 		users = append(users, u)
 	}
